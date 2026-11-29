@@ -94,6 +94,10 @@ docker push username/ring-doorbell-notifier:tag
 
 Pushes to `main` automatically build and publish `dvoaviarison/ring-doorbell-notifier` to Docker Hub, starting with version `v3.0.0`. Add repository Actions secrets named `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` with your Docker Hub credentials (prefer an access token). The image is tagged with the `v`-prefixed GitVersion semantic version, `latest`, and the commit SHA. After a successful image push, the workflow creates a matching GitHub Release with automatically generated release notes. The separate Render deployment job targets the `render-production` GitHub Environment, so it can be held for reviewer approval before deploying the exact new image tag. Create that Environment in repository settings, configure required reviewers, and add its `RENDER_DEPLOY_HOOK_URL` environment secret containing the image-backed Render service's deploy hook URL. Configure the Render service to use `docker.io/dvoaviarison/ring-doorbell-notifier` and ensure Render has credentials to pull the Docker Hub image if it is private. GitVersion derives version increments from commit messages: `feat:` is a minor release, `fix:`, `perf:`, and `refactor:` are patch releases, and `BREAKING CHANGE:` or `!` after a Conventional Commit type is a major release. You can also use `+semver: major`, `+semver: minor`, or `+semver: patch`.
 
+## TV sign-in
+
+The A Eye webOS app can pair with a Google-authenticated phone using a short-lived, single-use request. The phone must confirm the code displayed on the TV before approving access. Pairing requests are held in memory for five minutes; a backend restart invalidates pending requests. Pairing requires requests to reach the same backend instance. The TV receives its own normal A Eye session only after approval. Deploy this backend update before enabling TV sign-in in the frontend.
+
 ## Troubleshooting
 Sometimes the notifications do not work. Here are some suggestions
 - Reconnect the Ring account through A-Eye or the Ring authentication endpoints.

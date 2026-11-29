@@ -25,6 +25,7 @@ describe('Google authentication', () => {
       verifyIdToken
     }));
     const app = express();
+    app.use(express.json());
     app.use((req, _res, next) => {
       req.headers.host = req.headers['x-test-host'];
       next();
@@ -61,6 +62,44 @@ describe('Google authentication', () => {
     expect(() => createGoogleAuth({ ...env, GOOGLE_CLIENT_ID: '' }, console)).toThrow();
     expect(() => createGoogleAuth({ ...env, A_EYE_SESSION_SECRET: 'short' }, console)).toThrow();
     expect(() => createGoogleAuth(env, console)).not.toThrow();
+  });
+
+  test('pairs a TV only after an authenticated approval and consumes the request once', async () => {
+    const host = 'localhost:5173';
+    const origin = 'http://localhost:5173';
+    const post = (action, body, cookie, requestOrigin = origin) => fetch(`${url}/auth/tv/${action}`, {
+      method: 'POST',
+      headers: { 'x-test-host': host, origin: requestOrigin, 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body)
+    });
+    expect((await post('start', {}, undefined, 'https://attacker.example')).status).toBe(403);
+    const start = await post('start', {});
+    expect(start.status).toBe(201);
+    const { pairId, deviceSecret, verificationCode } = await start.json();
+    expect((await post('info', { pairId })).status).toBe(401);
+    expect((await post('poll', { pairId, deviceSecret: 'wrong' })).status).toBe(403);
+    expect(await (await post('poll', { pairId, deviceSecret })).json()).toEqual({ status: 'pending' });
+    const cookie = `a_eye_session=${signPayload({ sub: 'subject', email: 'user@example.com', exp: Date.now() / 1000 + 60 }, secret)}`;
+    expect(await (await post('info', { pairId }, cookie)).json()).toMatchObject({ verificationCode });
+    expect((await post('approve', { pairId }, cookie)).status).toBe(204);
+    expect((await post('approve', { pairId }, cookie)).status).toBe(409);
+    const poll = await post('poll', { pairId, deviceSecret });
+    expect(await poll.json()).toEqual({ status: 'approved' });
+    expect(poll.headers.get('set-cookie')).toContain('a_eye_session=');
+    expect((await post('poll', { pairId, deviceSecret })).status).toBe(410);
+  });
+
+  test('rejects expired TV pairing requests', async () => {
+    const headers = { 'x-test-host': 'localhost:5173', origin: 'http://localhost:5173', 'content-type': 'application/json' };
+    const start = await fetch(`${url}/auth/tv/start`, { method: 'POST', headers, body: '{}' });
+    const { pairId, deviceSecret } = await start.json();
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 5 * 60 * 1000 + 1);
+    try {
+      const poll = await fetch(`${url}/auth/tv/poll`, { method: 'POST', headers, body: JSON.stringify({ pairId, deviceSecret }) });
+      expect(poll.status).toBe(410);
+    } finally {
+      now.mockRestore();
+    }
   });
 
   test('allows only account-bound Slack capture requests to bypass Google authentication', async () => {

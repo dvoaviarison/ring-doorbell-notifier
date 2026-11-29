@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { OAuth2Client } from 'google-auth-library';
 
 const sessionCookie = 'a_eye_session';
@@ -84,6 +84,10 @@ export function createGoogleAuth(env, logger, clientFactory = (id, secret, redir
     throw new Error('GOOGLE_ALLOWED_ORIGINS must not contain duplicate hosts.');
   }
 
+  const tvPairs = new Map();
+  const tvPairAttempts = new Map();
+  const tvPairAge = 5 * 60 * 1000;
+
   function getOrigin(req) {
     return origins.find(origin => origin.host === req.get('host'));
   }
@@ -114,6 +118,56 @@ export function createGoogleAuth(env, logger, clientFactory = (id, secret, redir
   }
 
   function setup(app) {
+    app.post('/auth/tv/:action', (req, res) => {
+      res.set('Cache-Control', 'no-store');
+      const origin = getOrigin(req);
+      if (!origin || req.get('origin') !== origin.origin) {
+        return res.status(403).json({ error: 'Invalid request origin.' });
+      }
+      const now = Date.now();
+      for (const [id, pair] of tvPairs) if (pair.expiresAt <= now) tvPairs.delete(id);
+      for (const [ip, attempt] of tvPairAttempts) if (attempt.expiresAt <= now) tvPairAttempts.delete(ip);
+      const { action } = req.params;
+      if (action === 'start') {
+        const ip = req.ip;
+        const attempt = tvPairAttempts.get(ip) ?? { count: 0, expiresAt: now + tvPairAge };
+        if (attempt.count >= 20 || tvPairs.size >= 1000 || (tvPairAttempts.size >= 1000 && !tvPairAttempts.has(ip))) {
+          return res.status(429).json({ error: 'Too many pairing requests. Please try again later.' });
+        }
+        attempt.count++;
+        tvPairAttempts.set(ip, attempt);
+        const pairId = randomBytes(32).toString('base64url');
+        const deviceSecret = randomBytes(32).toString('base64url');
+        const verificationCode = String(randomInt(100000, 1000000));
+        const expiresAt = now + tvPairAge;
+        tvPairs.set(pairId, { deviceSecret, verificationCode, expiresAt, origin: origin.origin });
+        return res.status(201).json({ pairId, deviceSecret, verificationCode, expiresAt });
+      }
+      if (!['info', 'approve', 'poll'].includes(action)) return res.status(404).json({ error: 'Unknown pairing action.' });
+      const pairId = req.body?.pairId;
+      const pair = typeof pairId === 'string' ? tvPairs.get(pairId) : undefined;
+      if (!pair || pair.origin !== origin.origin) {
+        return res.status(410).json({ error: 'This pairing request has expired or was already used.' });
+      }
+      if (action === 'poll') {
+        const secret = typeof req.body?.deviceSecret === 'string' ? Buffer.from(req.body.deviceSecret) : Buffer.alloc(0);
+        const expected = Buffer.from(pair.deviceSecret);
+        if (secret.length !== expected.length || !timingSafeEqual(secret, expected)) {
+          return res.status(403).json({ error: 'Invalid TV pairing request.' });
+        }
+        if (!pair.user) return res.json({ status: 'pending' });
+        tvPairs.delete(pairId);
+        setSession(res, origin, pair.user);
+        return res.json({ status: 'approved' });
+      }
+      const user = getUser(req);
+      if (!user) return res.status(401).json({ error: 'Sign in before approving a TV.' });
+      if (pair.user) return res.status(409).json({ error: 'This TV has already been approved.' });
+      if (action === 'info') return res.json({ verificationCode: pair.verificationCode, expiresAt: pair.expiresAt });
+      pair.user = user;
+      return res.status(204).end();
+    });
+
     app.get('/auth/session', async (req, res) => {
       const user = getUser(req);
       res.set('Cache-Control', 'no-store');
