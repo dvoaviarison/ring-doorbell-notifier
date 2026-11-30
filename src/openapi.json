@@ -352,6 +352,40 @@
         }
       }
     },
+    "/cameras/refresh": {
+      "post": {
+        "tags": ["Ring"],
+        "summary": "Refresh Ring camera event subscriptions",
+        "description": "Owner-only. Re-discovers Ring cameras and replaces the event listener. Use after adding a camera to the Ring account.",
+        "responses": {
+          "200": {
+            "description": "Updated camera names",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only Ring account owners can refresh camera notifications"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
     "/capture": {
       "post": {
         "tags": ["Ring"],

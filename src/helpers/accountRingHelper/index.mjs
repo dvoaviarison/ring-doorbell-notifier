@@ -158,8 +158,29 @@ export function createAccountRingManager({ createApi, run, saveToken, logger, ow
     }));
   }
 
+  async function refreshNotifications(email) {
+    return serialize(async () => {
+      const account = accounts.get(email);
+      const group = account && groups.get(account.ringAccountId);
+      if (!account || !group || group.listener.ownerEmail !== email) {
+        const error = new Error('Ring notifications are not active for this owner.');
+        error.status = 503;
+        throw error;
+      }
+
+      const previous = group.listener;
+      const listener = await prepareListener(account.api, email, account.ringAccountId);
+      if (accounts.get(email) !== account || groups.get(account.ringAccountId)?.listener !== previous) {
+        listener.cleanup();
+        return;
+      }
+      groups.set(account.ringAccountId, { listener });
+      previous.cleanup();
+    });
+  }
+
   return {
-    activate, restore,
+    activate, restore, refreshNotifications,
     deactivate: async email => {
       activations.set(email, (sequences.get(email) ?? 0) + 1);
       sequences.set(email, activations.get(email));

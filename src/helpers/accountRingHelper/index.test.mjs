@@ -87,6 +87,45 @@ test('owner listener resolves current membership and stops delivering on release
   expect(await recipients()).toEqual([]);
 });
 
+test('refreshNotifications replaces the existing listener for the Ring owner', async () => {
+  const cleanups = [];
+  const run = jest.fn(async () => {
+    const cleanup = jest.fn();
+    cleanups.push(cleanup);
+    return cleanup;
+  });
+  const api = { getProfile: async () => ({ profile: { id: 123 } }), disconnect: jest.fn() };
+  const manager = createAccountRingManager({
+    createApi: async () => api, run, logger: { error: jest.fn() }
+  });
+
+  await manager.activate('owner@example.com', 'token');
+  expect(run).toHaveBeenCalledTimes(1);
+  await manager.refreshNotifications('owner@example.com');
+
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(cleanups[0]).toHaveBeenCalledTimes(1);
+  expect(cleanups[1]).not.toHaveBeenCalled();
+  expect(manager.get('owner@example.com')).toBe(api);
+});
+
+test('failed notification refresh leaves the existing listener active', async () => {
+  const cleanup = jest.fn();
+  const run = jest.fn()
+    .mockResolvedValueOnce(cleanup)
+    .mockRejectedValueOnce(new Error('listener unavailable'));
+  const api = { getProfile: async () => ({ profile: { id: 123 } }), disconnect: jest.fn() };
+  const manager = createAccountRingManager({
+    createApi: async () => api, run, logger: { error: jest.fn() }
+  });
+
+  await manager.activate('owner@example.com', 'token');
+  await expect(manager.refreshNotifications('owner@example.com')).rejects.toThrow('listener unavailable');
+
+  expect(cleanup).not.toHaveBeenCalled();
+  expect(manager.get('owner@example.com')).toBe(api);
+});
+
 test('Ring connections are isolated and reconnect only replaces the matching account', async () => {
   const apis = [];
   const cleanups = [];

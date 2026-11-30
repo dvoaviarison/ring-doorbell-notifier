@@ -34,6 +34,7 @@ import { eventCategories, eventCategoryList } from './helpers/eventCategories/in
 import { getPushConfiguration } from './helpers/notificationHelper/push.mjs';
 import { openMegaFileStream } from './helpers/videoHelper/stream.mjs';
 import { createLiveViewRouter } from './helpers/liveViewHelper/index.mjs';
+import { createCameraRouter } from './helpers/cameraHelper/index.mjs';
 import { createAccountRingManager } from './helpers/accountRingHelper/index.mjs';
 import { createSlackSettingsRouter } from './helpers/slackSettingsHelper/index.mjs';
 import { createMegaSettingsRouter } from './helpers/megaSettingsHelper/index.mjs';
@@ -151,27 +152,11 @@ app.post('/capture', async (req, res) => {
   return res.status(202).send('Capture started. Recording and Slack delivery are continuing in the background.');
 });
 
-// GET endpoint to expose camera names
-app.get('/cameras', async (req, res) => {
-  try {
-    const ringApi = ringAccounts.get(req.ringOwner);
-    if (!ringApi) {
-      return res.status(503).json({ error: 'Ring is not authenticated. Sign in to Ring first.' });
-    }
-    const locations = await ringApi.getLocations();
-    const cameras = [];
-    for (const location of locations) {
-      if (location.cameras && Array.isArray(location.cameras)) {
-        cameras.push(...location.cameras.map(cam => cam.name));
-      }
-    }
-    res.json(cameras);
-  } catch (error) {
-    logger.error('Error fetching cameras:', error);
-    res.status(500).json({ error: 'Could not load Ring cameras.' });
-  }
-});
-
+app.use('/cameras', createCameraRouter({
+  getRingApi: email => ringAccounts.get(email),
+  refreshNotifications: email => ringAccounts.refreshNotifications(email),
+  logger
+}));
 app.use('/cameras/live', createLiveViewRouter(req => ringAccounts.get(req.ringOwner), logger));
 
 app.get('/events', async (req, res) => {
