@@ -106,9 +106,9 @@ export function createEventChatRouter({ getRingAccountId, getEvents, logger,
       currentLocalTime: localTime.format(new Date()) });
     const userContent = { role: 'user', parts: [{ text: prompt }] };
     let eventData;
-    for (let attempt = 0; attempt < keys.getKeyCount(); attempt++) {
+    for (const key of keys.getKeysInOrder()) {
       try {
-        const model = createModel(keys.getCurrentKey(), env.APP_AI_GEMINI_CHAT_MODEL);
+        const model = createModel(key, env.APP_AI_GEMINI_CHAT_MODEL);
         const result = await model.generateContent({ contents: [userContent] });
         const calls = result.response.functionCalls() ?? [];
         if (calls.length === 0) {
@@ -150,7 +150,7 @@ export function createEventChatRouter({ getRingAccountId, getEvents, logger,
           } : 'All dates' };
         const followup = await model.generateContent({
           contents: [userContent, result.response.candidates[0].content, {
-            role: 'function',
+            role: 'user',
             parts: [{ functionResponse: { name: 'get_event_history', response: modelEventData } }]
           }],
           toolConfig: { functionCallingConfig: { mode: 'NONE' } },
@@ -188,7 +188,7 @@ export function createEventChatRouter({ getRingAccountId, getEvents, logger,
         return res.json({ answer, truncated: eventData.truncated, recordings });
       } catch (error) {
         logger.error('Event chat Gemini request failed:', error);
-        keys.moveNext();
+        keys.moveNextIfCurrent(key);
       }
     }
     return res.status(502).json({ error: 'Could not get an event chat answer. Please try again.' });

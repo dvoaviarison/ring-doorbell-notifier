@@ -257,6 +257,45 @@ test('reports truncated context and retries failed keys', async () => {
   expect(generateContent.mock.calls[2][0].contents[2].parts[0].functionResponse.response.events).toHaveLength(500);
 });
 
+test('keeps using the working key after rotating past a rejected key', async () => {
+  createModel.mockImplementation(key => ({
+    generateContent: key === 'key1'
+      ? jest.fn().mockRejectedValue(new Error('key rejected'))
+      : jest.fn().mockResolvedValue(textResponse('Hello!'))
+  }));
+  expect((await post({ question: 'Hello' })).status).toBe(200);
+  expect((await post({ question: 'Hello again' })).status).toBe(200);
+  expect(createModel.mock.calls.map(([key]) => key)).toEqual(['key1', 'key2', 'key2']);
+});
+
+test('tries each key once when all configured keys fail', async () => {
+  generateContent.mockReset().mockRejectedValue(new Error('key rejected'));
+  expect((await post({ question: 'Hello' })).status).toBe(502);
+  expect(createModel.mock.calls.map(([key]) => key)).toEqual(['key1', 'key2']);
+});
+
+test('concurrent failures do not cause requests to skip a key', async () => {
+  let releaseFailures;
+  const failuresReleased = new Promise(resolve => { releaseFailures = resolve; });
+  let bothStarted;
+  const bothStartedPromise = new Promise(resolve => { bothStarted = resolve; });
+  let started = 0;
+  createModel.mockImplementation(key => ({
+    generateContent: key === 'key1' ? async () => {
+      if (++started === 2) bothStarted();
+      await failuresReleased;
+      throw new Error('key rejected');
+    } : async () => textResponse('Hello!')
+  }));
+  const first = post({ question: 'Hello' });
+  const second = post({ question: 'Hi' });
+  await bothStartedPromise;
+  releaseFailures();
+  const responses = await Promise.all([first, second]);
+  expect(responses.map(response => response.status)).toEqual([200, 200]);
+  expect(createModel.mock.calls.map(([key]) => key)).toEqual(['key1', 'key1', 'key2', 'key2']);
+});
+
 test('reuses the event query when a model retry also requests history', async () => {
   generateContent.mockReset().mockResolvedValueOnce(eventRequest()).mockRejectedValueOnce(new Error('quota'))
     .mockResolvedValueOnce(eventRequest()).mockResolvedValue(eventResponse());
@@ -300,6 +339,9 @@ test('exchanges a function call using the real Gemini SDK with a mocked transpor
   global.fetch = async (url, options) => {
     if (!String(url).startsWith('https://generativelanguage.googleapis.com/')) return originalFetch(url, options);
     requests.push(JSON.parse(options.body));
+    if (requests.at(-1).contents.some(content => !['user', 'model'].includes(content.role))) {
+      return Response.json({ error: { message: "Role 'function' is not supported." } }, { status: 400 });
+    }
     const part = requests.length === 1
       ? { functionCall: { name: 'get_event_history', args: { start: '2026-11-06T00:00:00', end: '2026-11-07T00:00:00' } } }
       : { text: JSON.stringify({ answer: 'A package arrived.', matchedEventIds: [] }) };
@@ -326,6 +368,7 @@ test('exchanges a function call using the real Gemini SDK with a mocked transpor
     expect(requests[0].tools[0].functionDeclarations[0].parameters.properties).toHaveProperty('end');
     expect(getEvents).toHaveBeenCalledWith('123', new Date('2026-11-06T05:00:00.000Z'), new Date('2026-11-07T05:00:00.000Z'));
     expect(JSON.parse(requests[0].contents[0].parts[0].text)).not.toHaveProperty('events');
+    expect(requests[1].contents[2].role).toBe('user');
     expect(requests[1].contents[2].parts[0].functionResponse.response.events).toEqual([
       { id: eventId, timestamp: 'Nov 6, 2026, 07:00:00 GMT-5', description: 'A package arrived', cameraName: 'Front', hasRecording: true }
     ]);

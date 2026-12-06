@@ -8,6 +8,14 @@ export default class GeminiKeyManager {
     getCurrentKey() {
         return this.keys[this.idx];
     }
+
+    getKeysInOrder() {
+        return [...this.keys.slice(this.idx), ...this.keys.slice(0, this.idx)];
+    }
+
+    moveNextIfCurrent(key) {
+        if (this.getCurrentKey() === key) this.moveNext();
+    }
     
     moveNext() {
         if (this.keys.length === 0) return;
