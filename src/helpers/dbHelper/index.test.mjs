@@ -332,6 +332,14 @@ describe('Ring refresh token persistence', () => {
             { projection: { _id: 1, timestamp: 1, description: 1, category: 1, cameraName: 1, megaLink: 1, archived: 1 } }
         );
         expect(eventCursor.limit).toHaveBeenCalledWith(501);
+        await getVideoEventsForChat('456', start);
+        expect(client.find).toHaveBeenLastCalledWith(
+            { ringAccountId: '456', timestamp: { $gte: start } }, expect.any(Object)
+        );
+        await getVideoEventsForChat('456', undefined, end);
+        expect(client.find).toHaveBeenLastCalledWith(
+            { ringAccountId: '456', timestamp: { $lt: end } }, expect.any(Object)
+        );
         await expect(getVideoEventsForChat(undefined)).rejects.toThrow('verified Ring account ID');
     });
 

@@ -419,7 +419,9 @@ export async function getVideoEventsForChat(ringAccountId, start, end) {
     try {
         await client.connect();
         const events = await client.db(dbName).collection(eventsCollectionName).find(
-            { ringAccountId: id, ...(start && end ? { timestamp: { $gte: start, $lt: end } } : {}) },
+            { ringAccountId: id, ...(start || end ? { timestamp: {
+                ...(start ? { $gte: start } : {}), ...(end ? { $lt: end } : {})
+            } } : {}) },
             { projection: { _id: 1, timestamp: 1, description: 1, category: 1, cameraName: 1, megaLink: 1, archived: 1 } }
         ).sort({ timestamp: -1 }).limit(501).toArray();
         return events.map(({ _id, megaLink, archived, ...event }) => ({
