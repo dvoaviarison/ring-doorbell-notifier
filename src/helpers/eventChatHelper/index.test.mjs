@@ -16,12 +16,30 @@ let createModel;
 let generateContent;
 let logger;
 let owner;
+const eventId = '0123456789abcdef01234567';
+const timestamp = '2026-11-06T12:00:00.000Z';
+
+function textResponse(text) {
+  return { response: { functionCalls: () => undefined, text: () => text } };
+}
+
+function eventResponse(text = 'A package arrived.', ids = []) {
+  return textResponse(JSON.stringify({ answer: text, recordingEventIds: ids }));
+}
+
+function eventRequest() {
+  const call = { name: 'get_event_history', args: {} };
+  return { response: {
+    functionCalls: () => [call],
+    candidates: [{ content: { role: 'model', parts: [{ functionCall: call }] } }]
+  } };
+}
 
 beforeEach(async () => {
   owner = 'owner@example.com';
-  getEvents = jest.fn().mockResolvedValue([{ description: 'A package arrived', cameraName: 'Front' }]);
+  getEvents = jest.fn().mockResolvedValue([{ id: eventId, timestamp, description: 'A package arrived', cameraName: 'Front', hasRecording: true }]);
   getRingAccountId = jest.fn().mockReturnValue('123');
-  generateContent = jest.fn().mockResolvedValue({ response: { text: () => 'A package arrived.' } });
+  generateContent = jest.fn().mockResolvedValueOnce(eventRequest()).mockResolvedValue(eventResponse());
   createModel = jest.fn().mockReturnValue({ generateContent });
   logger = { error: jest.fn() };
   const app = express();
@@ -54,21 +72,65 @@ test('uses the verified owner and the dedicated model, not an account supplied b
   const response = await post({ question: 'What arrived?', ringAccountId: 'other', start, end });
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
-  expect(await response.json()).toEqual({ answer: 'A package arrived.', truncated: false });
+  expect(await response.json()).toEqual({ answer: 'A package arrived.', truncated: false, recordings: [] });
   expect(getRingAccountId).toHaveBeenCalledWith(owner);
   expect(getEvents).toHaveBeenCalledWith('123', new Date(start), new Date(end));
   expect(createModel).toHaveBeenCalledWith('key1', 'chat-model');
-  expect(JSON.parse(generateContent.mock.calls[0][0])).toMatchObject({
-    question: 'What arrived?', events: [{ description: 'A package arrived', cameraName: 'Front' }], truncated: false,
+  const firstRequest = generateContent.mock.calls[0][0];
+  expect(JSON.parse(firstRequest.contents[0].parts[0].text)).toMatchObject({ question: 'What arrived?' });
+  const followup = generateContent.mock.calls[1][0];
+  expect(followup.contents[1]).toEqual(eventRequest().response.candidates[0].content);
+  expect(followup.contents[2].parts[0].functionResponse).toMatchObject({
+    name: 'get_event_history',
+    response: { events: [{ id: eventId, timestamp, description: 'A package arrived', cameraName: 'Front', hasRecording: true }], truncated: false }
   });
+  expect(followup.toolConfig.functionCallingConfig.mode).toBe('NONE');
 });
 
 test('passes greetings and their conversation context to the model', async () => {
-  generateContent.mockResolvedValue({ response: { text: () => 'Hello!' } });
+  generateContent.mockReset().mockResolvedValue(textResponse('Hello!'));
   const history = [{ role: 'user', text: 'Thank you' }, { role: 'assistant', text: 'You are welcome.' }];
   const response = await post({ question: 'Hello', history });
   expect(await response.json()).toEqual({ answer: 'Hello!', truncated: false });
-  expect(JSON.parse(generateContent.mock.calls[0][0])).toMatchObject({ question: 'Hello', conversation: history });
+  expect(JSON.parse(generateContent.mock.calls[0][0].contents[0].parts[0].text)).toMatchObject({ question: 'Hello', conversation: history });
+  expect(getEvents).not.toHaveBeenCalled();
+  expect(getRingAccountId).not.toHaveBeenCalled();
+});
+
+test('queries events for a contextual follow-up and reports truncation only when needed', async () => {
+  getEvents.mockResolvedValue(Array.from({ length: 501 }, (_, i) => ({ description: String(i) })));
+  const history = [{ role: 'user', text: 'Any deliveries?' }, { role: 'assistant', text: 'Yes, one.' }];
+  const response = await post({ question: 'When was that?', history });
+  expect(await response.json()).toEqual({ answer: 'A package arrived.', truncated: true, recordings: [] });
+  expect(getEvents).toHaveBeenCalledTimes(1);
+  expect(generateContent.mock.calls[1][0].contents[2].parts[0].functionResponse.response.events).toHaveLength(500);
+});
+
+test('returns recording references only for relevant events with available footage', async () => {
+  generateContent.mockReset().mockResolvedValueOnce(eventRequest()).mockResolvedValue(eventResponse('Here is the recording.', [eventId]));
+  const response = await post({ question: 'Show me the delivery recording.' });
+  expect(await response.json()).toEqual({
+    answer: 'Here is the recording.', truncated: false, recordings: [{ eventId, timestamp, cameraName: 'Front' }]
+  });
+  const followup = generateContent.mock.calls[1][0];
+  expect(followup.generationConfig.responseSchema.required).toEqual(['answer', 'recordingEventIds']);
+  expect(followup.systemInstruction).toContain('Never invent IDs or URLs');
+});
+
+test.each([
+  ['another account or invented ID', 'abcdefabcdefabcdefabcdef', true],
+  ['archived or missing recording', eventId, false]
+])('rejects a recording reference for %s', async (_label, id, hasRecording) => {
+  getEvents.mockResolvedValue([{ id: eventId, timestamp, hasRecording }]);
+  generateContent.mockReset().mockResolvedValueOnce(eventRequest()).mockResolvedValueOnce(eventResponse('Here it is.', [id]))
+    .mockResolvedValueOnce(eventRequest()).mockResolvedValue(eventResponse('Here it is.', [id]));
+  expect((await post({ question: 'Show me the recording.' })).status).toBe(502);
+  expect(logger.error).toHaveBeenCalled();
+});
+
+test('does not report truncation when exactly 500 events are available', async () => {
+  getEvents.mockResolvedValue(Array.from({ length: 500 }, (_, i) => ({ description: String(i) })));
+  expect(await (await post({ question: 'What happened?' })).json()).toEqual({ answer: 'A package arrived.', truncated: false, recordings: [] });
 });
 
 test('rejects invalid questions, dates, and missing membership before loading events', async () => {
@@ -82,19 +144,81 @@ test('rejects invalid questions, dates, and missing membership before loading ev
 
 test('reports truncated context and retries failed keys', async () => {
   getEvents.mockResolvedValue(Array.from({ length: 501 }, (_, i) => ({ description: String(i) })));
-  generateContent.mockRejectedValueOnce(new Error('quota'));
+  generateContent.mockReset().mockRejectedValueOnce(new Error('quota'))
+    .mockResolvedValueOnce(eventRequest()).mockResolvedValue(eventResponse());
   const response = await post({ question: 'What happened?' });
-  expect(await response.json()).toEqual({ answer: 'A package arrived.', truncated: true });
+  expect(await response.json()).toEqual({ answer: 'A package arrived.', truncated: true, recordings: [] });
   expect(createModel).toHaveBeenNthCalledWith(2, 'key2', 'chat-model');
-  expect(JSON.parse(generateContent.mock.calls[1][0]).events).toHaveLength(500);
+  expect(getEvents).toHaveBeenCalledTimes(1);
+  expect(generateContent.mock.calls[2][0].contents[2].parts[0].functionResponse.response.events).toHaveLength(500);
+});
+
+test('reuses the event query when a model retry also requests history', async () => {
+  generateContent.mockReset().mockResolvedValueOnce(eventRequest()).mockRejectedValueOnce(new Error('quota'))
+    .mockResolvedValueOnce(eventRequest()).mockResolvedValue(eventResponse());
+  expect((await post({ question: 'What happened?' })).status).toBe(200);
+  expect(getEvents).toHaveBeenCalledTimes(1);
 });
 
 test('surfaces database and model failures', async () => {
   getEvents.mockRejectedValueOnce(new Error('database unavailable'));
   expect((await post({ question: 'Events?' })).status).toBe(500);
-  generateContent.mockRejectedValue(new Error('model unavailable'));
+  generateContent.mockReset().mockRejectedValue(new Error('model unavailable'));
   expect((await post({ question: 'Events?' })).status).toBe(502);
   expect(logger.error).toHaveBeenCalled();
+});
+
+test('rejects unknown or malformed tool calls without querying events', async () => {
+  const invalidCall = { name: 'get_event_history', args: { ringAccountId: 'other' } };
+  generateContent.mockReset().mockResolvedValue({ response: {
+    functionCalls: () => [invalidCall],
+    candidates: [{ content: { role: 'model', parts: [{ functionCall: invalidCall }] } }]
+  } });
+  expect((await post({ question: 'Events?' })).status).toBe(502);
+  expect(getEvents).not.toHaveBeenCalled();
+});
+
+test('exchanges a function call using the real Gemini SDK with a mocked transport', async () => {
+  const { GoogleGenerativeAI: ActualGoogleGenerativeAI } = jest.requireActual('@google/generative-ai');
+  GoogleGenerativeAI.mockImplementation(key => new ActualGoogleGenerativeAI(key));
+  const originalFetch = global.fetch;
+  const requests = [];
+  global.fetch = async (url, options) => {
+    if (!String(url).startsWith('https://generativelanguage.googleapis.com/')) return originalFetch(url, options);
+    requests.push(JSON.parse(options.body));
+    const part = requests.length === 1
+      ? { functionCall: { name: 'get_event_history' } }
+      : { text: JSON.stringify({ answer: 'A package arrived.', recordingEventIds: [] }) };
+    return Response.json({ candidates: [{ content: { role: 'model', parts: [part] }, finishReason: 'STOP' }] });
+  };
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.ringOwner = owner; next(); });
+  app.use('/events/chat', createEventChatRouter({
+    getRingAccountId, getEvents, logger,
+    env: { APP_AI_GEMINI_API_KEYS: 'test-key', APP_AI_GEMINI_CHAT_MODEL: 'gemini-3.5-flash-lite' },
+  }));
+  const listener = await new Promise(resolve => {
+    const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
+  });
+  try {
+    const response = await originalFetch(`http://127.0.0.1:${listener.address().port}/events/chat`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question: 'What arrived?' }),
+    });
+    expect(await response.json()).toEqual({ answer: 'A package arrived.', truncated: false, recordings: [] });
+    expect(requests).toHaveLength(2);
+    expect(requests[0].contents).toHaveLength(1);
+    expect(JSON.parse(requests[0].contents[0].parts[0].text)).not.toHaveProperty('events');
+    expect(requests[1].contents[2].parts[0].functionResponse.response.events).toEqual([
+      { id: eventId, timestamp, description: 'A package arrived', cameraName: 'Front', hasRecording: true }
+    ]);
+    expect(requests[1].generationConfig.responseMimeType).toBe('application/json');
+    expect(requests[1].generationConfig.responseSchema.required).toEqual(['answer', 'recordingEventIds']);
+  } finally {
+    global.fetch = originalFetch;
+    listener.closeAllConnections();
+    await new Promise(resolve => listener.close(resolve));
+  }
 });
 
 test('requires a Google session and uses the membership owner for shared access', async () => {
@@ -154,7 +278,8 @@ test('configures Gemini for general conversation and account-grounded event answ
     const config = getGenerativeModel.mock.calls[0][0];
     expect(config.model).toBe('gemini-3.5-flash-lite');
     expect(config.systemInstruction).toContain('greetings, casual conversation, and general questions');
-    expect(config.systemInstruction).toContain("For claims about the account's events, use only the supplied event data");
+    expect(config.systemInstruction).toContain("For claims about the account's events, use only the event data returned by the tool");
+    expect(config.tools[0].functionDeclarations[0].name).toBe('get_event_history');
   } finally {
     listener.closeAllConnections();
     await new Promise(resolve => listener.close(resolve));

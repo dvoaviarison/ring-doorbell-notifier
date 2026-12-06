@@ -319,10 +319,17 @@ describe('Ring refresh token persistence', () => {
     it('limits chat context to event metadata belonging to the verified account', async () => {
         const start = new Date('2026-11-06T00:00:00.000Z');
         const end = new Date('2026-11-07T00:00:00.000Z');
-        await getVideoEventsForChat('456', start, end);
+        eventCursor.toArray.mockResolvedValue([
+            { _id: { toString: () => '0123456789abcdef01234567' }, timestamp: start, megaLink: 'private-link', cameraName: 'Front' },
+            { _id: { toString: () => 'abcdef0123456789abcdef01' }, timestamp: end, megaLink: 'old-link', archived: true }
+        ]);
+        await expect(getVideoEventsForChat('456', start, end)).resolves.toEqual([
+            { id: '0123456789abcdef01234567', timestamp: start, cameraName: 'Front', hasRecording: true },
+            { id: 'abcdef0123456789abcdef01', timestamp: end, hasRecording: false }
+        ]);
         expect(client.find).toHaveBeenCalledWith(
             { ringAccountId: '456', timestamp: { $gte: start, $lt: end } },
-            { projection: { _id: 0, timestamp: 1, description: 1, category: 1, cameraName: 1 } }
+            { projection: { _id: 1, timestamp: 1, description: 1, category: 1, cameraName: 1, megaLink: 1, archived: 1 } }
         );
         expect(eventCursor.limit).toHaveBeenCalledWith(501);
         await expect(getVideoEventsForChat(undefined)).rejects.toThrow('verified Ring account ID');
