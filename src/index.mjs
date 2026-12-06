@@ -15,6 +15,7 @@ import {
   getVideoEventMegaLink,
   getVideoEventThumbnailLink,
   getVideoEventsForDay,
+  getVideoEventsForChat,
   storePushSubscription,
   getPushCategories,
   setPushCategories,
@@ -41,6 +42,7 @@ import { createMegaSettingsRouter } from './helpers/megaSettingsHelper/index.mjs
 import { openMegaStorage } from './helpers/uploadHelper/index.mjs';
 import { createRingOwnershipRouter, createRingOwnershipStore } from './helpers/ringOwnershipHelper/index.mjs';
 import { createRingAccessMiddleware } from './helpers/ringOwnershipHelper/access.mjs';
+import { createEventChatRouter } from './helpers/eventChatHelper/index.mjs';
 import express from 'express';
 import { readFileSync } from 'node:fs';
 import path from 'path';
@@ -158,6 +160,11 @@ app.use('/cameras', createCameraRouter({
   logger
 }));
 app.use('/cameras/live', createLiveViewRouter(req => ringAccounts.get(req.ringOwner), logger));
+app.use('/events/chat', createEventChatRouter({
+  getRingAccountId: owner => ringAccounts.getRingAccountId(owner),
+  getEvents: getVideoEventsForChat,
+  logger
+}));
 
 app.get('/events', async (req, res) => {
   let start;

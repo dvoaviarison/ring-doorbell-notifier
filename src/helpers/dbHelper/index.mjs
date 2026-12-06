@@ -414,6 +414,20 @@ export async function getVideoEventsForDay(start, end, ringAccountId) {
     }
 }
 
+export async function getVideoEventsForChat(ringAccountId, start, end) {
+    const id = validateRingAccountId(ringAccountId);
+    try {
+        await client.connect();
+        return await client.db(dbName).collection(eventsCollectionName).find(
+            { ringAccountId: id, ...(start && end ? { timestamp: { $gte: start, $lt: end } } : {}) },
+            { projection: { _id: 0, timestamp: 1, description: 1, category: 1, cameraName: 1 } }
+        ).sort({ timestamp: -1 }).limit(501).toArray();
+    } catch (error) {
+        logger.error('Error fetching video events for chat:', error);
+        throw error;
+    }
+}
+
 export async function getOldestVideoEventsToArchive(days = 30, ringAccountId, megaAccountEmail) {
     const accountId = validateRingAccountId(ringAccountId);
     const accountEmail = normalizeEmail(megaAccountEmail);
