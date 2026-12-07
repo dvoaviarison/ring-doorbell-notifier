@@ -132,6 +132,7 @@ test('OAuth PKCE, consent, bearer identity and replay protections', async t => {
     location = response.headers.get('location');
   }
   assert.equal(response.status, 200, await response.clone().text());
+  assert.equal(response.headers.get('referrer-policy'), 'same-origin');
   const form = await response.text();
   assert.match(form, /&lt;test&gt;/);
   const csrf = form.match(/name="csrf" value="([^"]+)"/)?.[1];
@@ -139,6 +140,7 @@ test('OAuth PKCE, consent, bearer identity and replay protections', async t => {
   const consentUrl = new URL(response.url);
   const body = new URLSearchParams({ csrf, decision: 'allow' });
   assert.equal((await request(consentUrl.href, { method: 'POST', headers: { origin: 'https://attacker.example', 'content-type': 'application/x-www-form-urlencoded' }, body })).status, 403);
+  assert.equal((await request(consentUrl.href, { method: 'POST', headers: { origin: 'null', 'content-type': 'application/x-www-form-urlencoded' }, body })).status, 403);
   response = await request(consentUrl.href, { method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body });
   location = response.headers.get('location');
   assert.equal((await request(consentUrl.href, { method: 'POST', headers: { origin, 'content-type': 'application/x-www-form-urlencoded' }, body })).status, 409);

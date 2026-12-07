@@ -226,7 +226,7 @@ export async function createOAuth({ env, records, accounts, googleAuth, logger }
       callback(req, res);
     });
     app.all('/oauth/interaction/:uid', onlyOrigin, express.urlencoded({ extended: false, limit: '16kb' }), async (req, res) => {
-      res.set({ 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY' });
+      res.set({ 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'", 'Referrer-Policy': 'same-origin', 'X-Frame-Options': 'DENY' });
       try {
         const interaction = await provider.interactionDetails(req, res);
         if (interaction.uid !== req.params.uid) return res.status(400).send('Invalid interaction.');
