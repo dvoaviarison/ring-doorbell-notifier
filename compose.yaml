@@ -12,7 +12,7 @@ services:
       APP_SERVER_PORT: ${APP_SERVER_PORT:-3600}
       APP_RECORDING_FOLDER: /data/recordings
     ports:
-      - "${APP_SERVER_PORT:-3600}:${APP_SERVER_PORT:-3600}"
+      - "127.0.0.1:${APP_SERVER_PORT:-3600}:${APP_SERVER_PORT:-3600}"
     volumes:
       - recordings:/data/recordings
     healthcheck:
