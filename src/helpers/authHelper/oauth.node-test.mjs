@@ -133,6 +133,7 @@ test('OAuth PKCE, consent, bearer identity and replay protections', async t => {
   }
   assert.equal(response.status, 200, await response.clone().text());
   assert.equal(response.headers.get('referrer-policy'), 'same-origin');
+  assert.equal(response.headers.get('content-security-policy'), "default-src 'none'; form-action 'self' http://127.0.0.1:12345; base-uri 'none'; frame-ancestors 'none'");
   const form = await response.text();
   assert.match(form, /&lt;test&gt;/);
   const csrf = form.match(/name="csrf" value="([^"]+)"/)?.[1];

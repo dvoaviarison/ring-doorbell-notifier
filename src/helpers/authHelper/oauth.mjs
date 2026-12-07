@@ -242,6 +242,9 @@ export async function createOAuth({ env, records, accounts, googleAuth, logger }
         if (interaction.prompt.name !== 'consent' || interaction.session?.accountId !== accountId(user)) return res.status(403).send('Sign-in does not match this authorization.');
         if (req.method === 'GET') {
           const client = await provider.Client.find(interaction.params.client_id);
+          // Browsers may enforce form-action on redirects through to the validated OAuth callback.
+          const redirectOrigin = new URL(interaction.params.redirect_uri).origin;
+          res.set('Content-Security-Policy', `default-src 'none'; form-action 'self' ${redirectOrigin}; base-uri 'none'; frame-ancestors 'none'`);
           const csrf = signPayload({ uid: interaction.uid, sub: user.sub, nonce: randomBytes(16).toString('base64url'), exp: Math.floor(Date.now() / 1000) + 600 }, secret);
           return res.type('html').send(`<!doctype html><title>Authorize application</title><h1>Authorize ${escapeHtml(client?.clientName || 'application')}?</h1><p>Signed in as ${escapeHtml(user.email)}. This application can access your Ring data for up to 30 days (until you stop it or it is revoked) and perform actions permitted to your account, including administrator actions if you are an administrator.</p><p>Client: ${escapeHtml(interaction.params.client_id)}<br>Redirect: ${escapeHtml(interaction.params.redirect_uri)}<br>Resource: ${escapeHtml(resource)}</p><form method="post"><input type="hidden" name="csrf" value="${escapeHtml(csrf)}"><button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form>`);
         }
