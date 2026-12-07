@@ -46,6 +46,15 @@ app.get('/events/search', (req, res) => {
 });
 app.get('/events', (req, res) => res.json([{ id: '0123456789abcdef01234567', description: 'delivery',
   megaLink: 'https://secret.example/mega#secret', thumbnailLink: 'https://secret.example/image', password: 'bad' }]));
+app.get('/cameras', (req, res) => {
+  calls.push({ path: req.path, account: req.accountEmail });
+  res.json(['Front', 'Back', 'Garage', 'Side', 'Driveway', 'Porch']);
+});
+app.get('/cameras/live/battery', (req, res) => {
+  calls.push({ path: req.path, account: req.accountEmail, cameraName: req.query.cameraName });
+  if (!req.ringOwner) return res.status(403).json({ error: 'Ring account required.' });
+  res.json({ batteryLevel: req.query.cameraName === 'Garage' ? null : 80, powerSource: req.query.cameraName === 'Garage' ? 'wired' : 'unknown' });
+});
 app.get('/settings/admin/admins', (_req, res) => res.status(403).json({ error: 'Administrator required.' }));
 app.use('/settings/admin', createAdminRouter({
   isAdmin: async email => adminAllowed && email === 'alice@example.com',
@@ -69,8 +78,10 @@ app.use('/events/chat', createEventChatRouter({
 after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); });
 
 function functionCall(name, args = {}) {
-  const call = { name, args };
-  return { response: { functionCalls: () => [call], candidates: [{ content: { role: 'model', parts: [{ functionCall: call }] } }] } };
+  return functionCalls([{ name, args }]);
+}
+function functionCalls(calls) {
+  return { response: { functionCalls: () => calls, candidates: [{ content: { role: 'model', parts: calls.map(call => ({ functionCall: call })) } }] } };
 }
 function answer(text) { return { response: { functionCalls: () => [], text: () => text } }; }
 async function post(path, body, { cookie = 'alice', bearer, host = 'localhost:5173', origin = allowedOrigin } = {}) {
@@ -104,6 +115,47 @@ test('declares allowed tools and delegates reads as the authenticated caller wit
   assert.ok(declarations.includes('set_slack_channel'));
   const sent = JSON.stringify(modelRequests);
   assert.ok(!sent.includes('private-secret') && !sent.includes('secret.example') && !sent.includes('a_eye_session'));
+});
+
+test('lists cameras and returns a batch of battery statuses to Gemini', async () => {
+  reset(functionCall('list_cameras'),
+    functionCalls(['Front', 'Back', 'Garage'].map(cameraName => ({ name: 'camera_battery', args: { cameraName } }))),
+    answer('Front and Back: 80%. Garage: wired.'));
+  const result = await chat();
+  assert.equal(result.status, 200);
+  assert.match(result.body.answer, /Garage: wired/);
+  assert.deepEqual(calls.map(call => call.account), Array(4).fill('alice@example.com'));
+  const responses = modelRequests[2].contents.at(-1).parts.map(part => part.functionResponse);
+  assert.equal(responses.length, 3);
+  assert.deepEqual(responses.map(response => response.response.result),
+    [{ batteryLevel: 80, powerSource: 'unknown' }, { batteryLevel: 80, powerSource: 'unknown' }, { batteryLevel: null, powerSource: 'wired' }]);
+});
+
+test('supports battery requests for more than four cameras across model turns', async () => {
+  reset(functionCall('list_cameras'), ...['Front', 'Back', 'Garage', 'Side', 'Driveway', 'Porch']
+    .map(cameraName => functionCall('camera_battery', { cameraName })), answer('Here are your six cameras.'));
+  assert.equal((await chat()).status, 200);
+  assert.equal(calls.filter(call => call.path === '/cameras/live/battery').length, 6);
+});
+
+test('a failed battery read is reported without asking Gemini to invent a result', async () => {
+  reset(functionCalls([{ name: 'camera_battery', args: { cameraName: 'Front' } },
+    { name: 'camera_battery', args: { cameraName: 'Back' } }]));
+  member = false;
+  const result = await chat();
+  assert.equal(result.status, 502);
+  assert.match(result.body.error, /camera_battery failed or access was denied/);
+  assert.equal(calls.length, 1);
+  assert.equal(modelRequests.length, 1);
+});
+
+test('never executes or silently confirms batched changes', async () => {
+  reset(functionCalls([{ name: 'get_push_categories', args: {} },
+    { name: 'set_push_categories', args: { categories: ['person'] } }]));
+  const result = await chat();
+  assert.equal(result.status, 400);
+  assert.match(result.body.error, /one change at a time/i);
+  assert.equal(calls.length, 0);
 });
 
 test('uses verified bearer, rejects hostile hosts and origins, and never forwards another cookie', async () => {
