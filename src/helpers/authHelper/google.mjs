@@ -27,8 +27,11 @@ export function verifySignedPayload(token, secret, now = Date.now()) {
   }
 }
 
-export function createAccessMiddleware(auth, isSlackRequestValid) {
+export function createAccessMiddleware(auth, isSlackRequestValid, oauth) {
   return (req, res, next) => {
+    const mcp = req.path === '/mcp' || req.path.startsWith('/mcp/');
+    if (!oauth && mcp) return res.status(404).json({ error: 'MCP is disabled.' });
+    if (oauth && (mcp || req.headers.authorization !== undefined)) return oauth.authenticate(req, res, next);
     if (req.path === '/health' && ['GET', 'POST'].includes(req.method)) return next();
     if (req.path === '/capture' && req.method === 'POST' && req.headers['x-slack-signature']) {
       return Promise.resolve(isSlackRequestValid(req)).then(email => {
@@ -191,7 +194,9 @@ export function createGoogleAuth(env, logger, clientFactory = (id, secret, redir
       if (!origin) return res.status(400).send('Unrecognized frontend origin.');
       const redirect = `${origin.origin}/auth/google/callback`;
       const state = randomBytes(32).toString('base64url');
-      res.cookie(stateCookie, signPayload({ state, redirect, exp: Math.floor(Date.now() / 1000) + stateAge }, secret), cookieOptions(origin, stateAge));
+      const returnTo = typeof req.query.return_to === 'string' &&
+        /^\/oauth\/interaction\/[A-Za-z0-9_-]+$/.test(req.query.return_to) ? req.query.return_to : '/';
+      res.cookie(stateCookie, signPayload({ state, redirect, returnTo, exp: Math.floor(Date.now() / 1000) + stateAge }, secret), cookieOptions(origin, stateAge));
       const client = clientFactory(clientId, clientSecret, redirect);
       return res.redirect(client.generateAuthUrl({ access_type: 'online', prompt: 'select_account', scope: ['openid', 'email', 'profile'], state }));
     });
@@ -225,7 +230,9 @@ export function createGoogleAuth(env, logger, clientFactory = (id, secret, redir
           email,
           ...(picture ? { picture } : {})
         });
-        return res.redirect('/');
+        const returnTo = typeof payload.returnTo === 'string' &&
+          /^\/oauth\/interaction\/[A-Za-z0-9_-]+$/.test(payload.returnTo) ? payload.returnTo : '/';
+        return res.redirect(returnTo);
       } catch (error) {
         logger.error('Google sign-in failed:', error);
         return res.redirect('/?authError=failed');
@@ -250,5 +257,5 @@ export function createGoogleAuth(env, logger, clientFactory = (id, secret, redir
     res.set('X-A-Eye-Auth', 'required').status(401).json({ error: 'Sign in with a verified Google account to continue.' });
   }
 
-  return { setup, middleware };
+  return { setup, middleware, getUser };
 }

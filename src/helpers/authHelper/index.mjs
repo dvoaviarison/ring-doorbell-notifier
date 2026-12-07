@@ -212,8 +212,9 @@ export function authMiddleware(req, res, next, isRingConnected = () => false) {
   const isApplicationEntry = req.path === '/' || req.path === '/login' ||
     req.path === '/api-docs' || req.path.startsWith('/api-docs/');
   const isCameraListEndpoint = req.path === '/cameras';
+  const isChatEndpoint = req.path === '/events/chat' || req.path === '/events/chat/confirm';
   
-  if (isApplicationEntry || isPublicPath || isCameraListEndpoint) {
+  if (isApplicationEntry || isPublicPath || isCameraListEndpoint || isChatEndpoint) {
     return next();
   }
 

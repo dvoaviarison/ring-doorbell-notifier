@@ -214,6 +214,22 @@ describe('Google authentication', () => {
     expect(replay.headers.get('location')).toBe('/?authError=state');
   });
 
+  test.each([
+    ['/oauth/interaction/safe-id_123', '/oauth/interaction/safe-id_123'],
+    ['//attacker.example', '/'],
+    ['/oauth/interaction/id?next=https://attacker.example', '/']
+  ])('only returns to a safe OAuth interaction after Google login', async (returnTo, expected) => {
+    const start = await fetch(`${url}/auth/google?return_to=${encodeURIComponent(returnTo)}`, {
+      headers: { 'x-test-host': 'localhost:5173' }, redirect: 'manual'
+    });
+    const state = new URL(start.headers.get('location')).searchParams.get('state');
+    const cookie = start.headers.get('set-cookie').split(';')[0];
+    const callback = await fetch(`${url}/auth/google/callback?state=${state}&code=abc`, {
+      headers: { 'x-test-host': 'localhost:5173', cookie }, redirect: 'manual'
+    });
+    expect(callback.headers.get('location')).toBe(expected);
+  });
+
   test('accepts a verified account even when a legacy allowlist would exclude it', async () => {
     identity.email = ' Other@Example.com ';
     const { state, cookie } = await startLogin('localhost:5173');

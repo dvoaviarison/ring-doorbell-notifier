@@ -8,9 +8,12 @@ import { handleRingNotification } from './ringNotificationHandler/index.mjs';
 import { contextMiddleware } from './helpers/logHelper/context.mjs';
 import { setupAuth, setupSession, authMiddleware, resolveSlackAccount } from './helpers/authHelper/index.mjs';
 import { createAccessMiddleware, createGoogleAuth } from './helpers/authHelper/google.mjs';
+import { createOAuth } from './helpers/authHelper/oauth.mjs';
+import { createMcpRouter } from './helpers/mcpHelper/index.mjs';
 import { createAdminStore, createAdminGuard, createAdminRouter } from './helpers/authHelper/admin.mjs';
 import { setupApiDocs } from './helpers/apiDocsHelper/index.mjs';
 import {
+  getOAuthCollections,
   deletePushSubscription,
   getVideoEventMegaLink,
   getVideoEventThumbnailLink,
@@ -43,6 +46,7 @@ import { openMegaStorage } from './helpers/uploadHelper/index.mjs';
 import { createRingOwnershipRouter, createRingOwnershipStore } from './helpers/ringOwnershipHelper/index.mjs';
 import { createRingAccessMiddleware } from './helpers/ringOwnershipHelper/access.mjs';
 import { createEventChatRouter } from './helpers/eventChatHelper/index.mjs';
+import { createEventSearchRouter } from './helpers/eventSearchHelper/index.mjs';
 import express from 'express';
 import { readFileSync } from 'node:fs';
 import path from 'path';
@@ -52,12 +56,14 @@ dotenv.config({ path: '.env' });
 const { env } = process;
 const app = express();
 app.set('trust proxy', 1);
-const port = env.APP_SERVER_PORT;
+const port = Number(env.APP_SERVER_PORT ?? 3600);
+if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('APP_SERVER_PORT must be a valid TCP port.');
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const apiSpec = JSON.parse(readFileSync(path.join(__dirname, 'openapi.json'), 'utf8'));
-const ownership = createRingOwnershipStore(await getRingOwnershipCollection());
+const ownershipCollection = await getRingOwnershipCollection();
+const ownership = createRingOwnershipStore(ownershipCollection);
 const admins = createAdminStore(await getAdminCollection(), env.A_EYE_ADMIN_EMAILS ?? 'daniel.voaviarison@gmail.com');
 await ownership.initialize();
 const ringAccounts = createAccountRingManager({
@@ -88,13 +94,19 @@ app.use(createRequestLogger(logger, [
   '/cameras/live/battery', '/cameras/live/snapshot', '/cameras/live/start',
   '/cameras/live/stop', '/cameras/live/speaker'
 ]));
+const googleAuth = createGoogleAuth(env, logger, undefined, admins.isAdmin);
+const oauthConfigured = (env.MCP_PUBLIC_ORIGIN ?? '').trim() !== '';
+const oauth = oauthConfigured
+  ? await createOAuth({ env, ...await getOAuthCollections(), googleAuth, logger })
+  : null;
+if (oauth) oauth.setup(app);
+else logger.info('OAuth bearer authentication and MCP are disabled: MCP_PUBLIC_ORIGIN is not set.');
 app.use(express.json({ verify: captureRawBody }));
 app.use(express.urlencoded({ extended: true, verify: captureRawBody }));
-
-const googleAuth = createGoogleAuth(env, logger, undefined, admins.isAdmin);
 googleAuth.setup(app);
 app.use(createAccessMiddleware(googleAuth, req => resolveSlackAccount(req, async () =>
-  await getSlackSigningCandidates(), logger)));
+  await getSlackSigningCandidates(), logger), oauth));
+if (oauth) app.use('/mcp', createMcpRouter({ port, logger, allowedOrigin: new URL(oauth.resource).origin }));
 
 app.use('/settings/admin', createAdminRouter(admins, ownership, logger,
   env.GOOGLE_ALLOWED_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean)));
@@ -160,9 +172,16 @@ app.use('/cameras', createCameraRouter({
   logger
 }));
 app.use('/cameras/live', createLiveViewRouter(req => ringAccounts.get(req.ringOwner), logger));
+app.use('/events/search', createEventSearchRouter({
+  getRingAccountId: owner => ringAccounts.getRingAccountId(owner),
+  getEvents: getVideoEventsForChat,
+  logger
+}));
 app.use('/events/chat', createEventChatRouter({
   getRingAccountId: owner => ringAccounts.getRingAccountId(owner),
   getEvents: getVideoEventsForChat,
+  port,
+  allowedOrigins: env.GOOGLE_ALLOWED_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean),
   logger
 }));
 

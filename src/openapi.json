@@ -3,7 +3,7 @@
   "info": {
     "title": "Ring Doorbell Notifier API",
     "version": "1.0.0",
-    "description": "Backend API for Ring account status, event browsing, video playback, capture, and browser push subscriptions. Google sign-in protects the API and documentation. Connect Ring through A-Eye or the Ring authentication endpoints before trying protected operations."
+    "description": "Backend API for Ring account status, event browsing, video playback, capture, and browser push subscriptions. Authenticate with a Google session or a backend-issued OAuth bearer token. Connect Ring through A-Eye or the Ring authentication endpoints before trying protected operations."
   },
   "servers": [
     {
@@ -14,6 +14,9 @@
   "security": [
     {
       "googleSession": []
+    },
+    {
+      "oauthBearer": []
     }
   ],
   "tags": [
@@ -464,6 +467,50 @@
               }
             }
           }
+        }
+      }
+    },
+    "/events/search": {
+      "get": {
+        "tags": ["Events"],
+        "summary": "Search the connected Ring account's event history",
+        "description": "Returns at most 500 newest events without storage links. Start is inclusive and end is exclusive; omit either for an open-ended search. Boundaries must be UTC ISO timestamps with milliseconds.",
+        "parameters": [
+          { "name": "start", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" } },
+          { "name": "end", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Event metadata and truncation status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["events", "truncated"],
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": { "type": "string" },
+                          "timestamp": { "type": "string", "format": "date-time" },
+                          "description": { "type": "string" },
+                          "category": { "type": "string" },
+                          "cameraName": { "type": "string" },
+                          "hasRecording": { "type": "boolean" }
+                        }
+                      }
+                    },
+                    "truncated": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Invalid time boundaries" },
+          "403": { "description": "No Ring account membership" },
+          "500": { "description": "Event search failed" }
         }
       }
     },
@@ -978,6 +1025,12 @@
         "in": "cookie",
         "name": "a_eye_session",
         "description": "Google session established through /auth/google. Sign in with a verified Google account before opening Swagger."
+      },
+      "oauthBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "OAuth 2.0",
+        "description": "Paste a backend-issued access token obtained using Authorization Code with S256 PKCE. Discover the issuer at /.well-known/oauth-protected-resource/mcp; the resource is the public /mcp URL and the scope is access. Tokens also work for REST operations, subject to existing account and admin checks."
       },
       "ringSession": {
         "type": "apiKey",

@@ -1,6 +1,7 @@
 {
   "dependencies": {
     "@google/generative-ai": "^0.21.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@slack/web-api": "^7.7.0",
     "axios": "^1.7.8",
     "crypto": "^1.0.1",
@@ -12,11 +13,13 @@
     "luxon": "^3.7.2",
     "megajs": "^1.2.0",
     "mongodb": "^6.17.0",
+    "oidc-provider": "^9.16.0",
     "ring-client-api": "^14.0.1",
     "rxjs": "^7.8.2",
     "swagger-ui-express": "^5.0.1",
     "util": "^0.12.5",
-    "web-push": "^4.0.0"
+    "web-push": "^4.0.0",
+    "zod": "^4.6.7"
   },
   "overrides": {
     "@eneris/push-receiver": "4.4.0"
@@ -29,7 +32,9 @@
     "start-service": "forever start ./src/index.mjs",
     "list-services": "forever list",
     "stop-service": "forever stop 0",
-    "test": "jest"
+    "test": "jest",
+    "test:mcp": "node --test src/helpers/mcpHelper/index.node-test.mjs src/helpers/eventChatHelper/mcp.node-test.mjs",
+    "test:oauth": "node --test src/helpers/authHelper/oauth.node-test.mjs"
   },
   "author": "",
   "license": "MIT",

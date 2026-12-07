@@ -56,7 +56,7 @@ export function createAdminRouter(store, ownership, logger, allowedOrigins) {
   });
   router.post('/admins', async (req, res) => {
     const origin = req.get('origin');
-    if (!origin || !allowedOrigins.includes(origin) || new URL(origin).host !== req.get('host')) {
+    if (!req.bearerAuthenticated && (!origin || !allowedOrigins.includes(origin) || new URL(origin).host !== req.get('host'))) {
       return res.status(403).json({ error: 'Administrator request origin is invalid.' });
     }
     try {

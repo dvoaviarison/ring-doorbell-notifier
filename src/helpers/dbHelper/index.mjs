@@ -29,6 +29,12 @@ export async function getRingOwnershipCollection() {
     return client.db(dbName).collection('ringOwnership');
 }
 
+export async function getOAuthCollections() {
+    await client.connect();
+    const db = client.db(dbName);
+    return { records: db.collection('oauthRecords'), accounts: db.collection('oauthAccounts') };
+}
+
 export async function getAdminCollection() {
     await client.connect();
     return client.db(dbName).collection('administrators');
