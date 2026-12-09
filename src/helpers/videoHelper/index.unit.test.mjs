@@ -15,8 +15,20 @@ describe('recordVideoFromCamera', () => {
         await Promise.resolve();
 
         expect(camera.streamVideo).toHaveBeenCalledWith({
-            input: ['-reorder_queue_size', '1024', '-buffer_size', '4194304'],
-            output: ['-t', '10', '/recordings/doorbell.mp4']
+            input: [
+                '-fflags', '+genpts+discardcorrupt',
+                '-err_detect', 'ignore_err',
+                '-reorder_queue_size', '2048',
+                '-buffer_size', '8388608',
+                '-max_delay', '10000000'
+            ],
+            output: [
+                '-c:v', 'copy',
+                '-c:a', 'aac',
+                '-b:a', '64k',
+                '-t', '10',
+                '/recordings/doorbell.mp4'
+            ]
         });
         expect(onCallEnded.observed).toBe(true);
 

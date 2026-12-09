@@ -6,9 +6,11 @@ const { env } = process;
 export async function recordVideoFromCamera(camera, videoFileName, recordingDurationSec) {
     const liveCall = await camera.streamVideo({
         input: [
-            '-reorder_queue_size', '1024',
-            '-buffer_size', '4194304',
-            '-max_delay', '5000000'
+            '-fflags', '+genpts+discardcorrupt',
+            '-err_detect', 'ignore_err',
+            '-reorder_queue_size', '2048',
+            '-buffer_size', '8388608',
+            '-max_delay', '10000000'
         ],
         output: [
             '-c:v', 'copy',
