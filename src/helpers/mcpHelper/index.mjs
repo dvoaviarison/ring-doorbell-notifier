@@ -88,9 +88,10 @@ async function readResponse(response) {
   return Buffer.concat(chunks);
 }
 
-export function createMcpServer({ port, logger, headers }) {
+export function createMcpServer({ port, logger, headers, apiKey, apiKeys }) {
   const server = new McpServer({ name: 'ring-doorbell-notifier', version: '1.0.0' });
   for (const action of actions) {
+    if (apiKey && !apiKey.permissions.includes(action.name)) continue;
     server.registerTool(action.name, {
       description: action.description,
       inputSchema: action.input,
@@ -104,10 +105,14 @@ export function createMcpServer({ port, logger, headers }) {
       }
       try {
         const body = action.body?.(args);
+        const authorization = apiKey
+          ? `Bearer ${apiKeys.issueCapability(apiKey, action.name, action.method, url.pathname)}`
+          : undefined;
         const response = await requestBackend(url, {
           method: action.method,
           headers: {
             ...headers,
+            ...(authorization ? { authorization } : {}),
             ...(body ? { 'content-type': 'application/json' } : {}),
             ...(action.video ? { range: `bytes=${args.offset ?? 0}-${(args.offset ?? 0) + 1048575}` } : {})
           },
@@ -140,7 +145,7 @@ export function createMcpServer({ port, logger, headers }) {
   return server;
 }
 
-export function createMcpRouter({ port, logger, allowedOrigin }) {
+export function createMcpRouter({ port, logger, allowedOrigin, apiKeys }) {
   const router = Router();
   router.use((req, res, next) => {
     const origin = req.get('origin');
@@ -152,7 +157,7 @@ export function createMcpRouter({ port, logger, allowedOrigin }) {
   });
 
   router.post('/', async (req, res) => {
-    const server = createMcpServer({ port, logger, headers: { authorization: req.get('authorization') } });
+    const server = createMcpServer({ port, logger, headers: { authorization: req.get('authorization') }, apiKey: req.apiKey, apiKeys });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => { void server.close(); });
     try {

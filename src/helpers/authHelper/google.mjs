@@ -27,9 +27,15 @@ export function verifySignedPayload(token, secret, now = Date.now()) {
   }
 }
 
-export function createAccessMiddleware(auth, isSlackRequestValid, oauth) {
+export function createAccessMiddleware(auth, isSlackRequestValid, oauth, apiKeys) {
   return (req, res, next) => {
     const mcp = req.path === '/mcp' || req.path.startsWith('/mcp/');
+    const bearer = req.headers.authorization ?? '';
+    if (apiKeys && /^Bearer rdni_/i.test(bearer)) return apiKeys.authenticateCapability(req, res, next);
+    if (apiKeys && /^Bearer rdn_/i.test(bearer)) {
+      if (!mcp) return res.status(401).json({ error: 'Automation keys are only valid for MCP.' });
+      return apiKeys.authenticate(req, res, next);
+    }
     if (!oauth && mcp) return res.status(404).json({ error: 'MCP is disabled.' });
     if (oauth && (mcp || req.headers.authorization !== undefined)) return oauth.authenticate(req, res, next);
     if (req.path === '/health' && ['GET', 'POST'].includes(req.method)) return next();

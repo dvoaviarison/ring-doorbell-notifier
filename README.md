@@ -79,7 +79,7 @@ erDiagram
 
 **HTTPS for bearer tokens.** Bearer-authenticated requests (MCP and REST) must arrive over HTTPS, determined from `req.secure` (Express `trust proxy` 1 and `X-Forwarded-Proto`). The only plain-HTTP exception is a direct loopback socket (`127.0.0.1`/`::1`, checked from the real socket address) carrying no `Forwarded`/`X-Forwarded-*`/`X-Real-IP` header, which is what the MCP helper's internal REST calls use. Other requests get `400`. This relies on the trusted proxy overwriting forwarded headers and being the only network path to the backend port; do not expose the container port directly. A development `http://localhost` issuer is allowed only outside production.
 
-Browser and TV Google sign-in and Slack authentication remain unchanged. Remote MCP and API clients can instead use backend-issued OAuth 2.0 bearer tokens; Google tokens and browser cookies are not MCP bearer tokens.
+Browser and TV Google sign-in and Slack authentication remain unchanged. Remote MCP and API clients can instead use backend-issued OAuth 2.0 bearer tokens; Google tokens and browser cookies are not MCP bearer tokens. MCP clients can also use scoped automation keys as described below.
 
 Set `MCP_PUBLIC_ORIGIN` to the exact externally visible HTTPS origin, without a path or trailing slash, for example `https://ring.example.com`. Include that origin in `GOOGLE_ALLOWED_ORIGINS` and register `https://ring.example.com/auth/google/callback` in Google Cloud. Only for local development/testing, set `NODE_ENV=development` (or `test`) and use an HTTP loopback origin such as `http://localhost:3600`. Startup fails if the origin or Google configuration is invalid. The reverse proxy must preserve the public Host header, terminate TLS, set `X-Forwarded-Proto: https`, and be the only network path to the backend port; direct untrusted access would allow spoofing forwarded headers. The backend trusts one proxy hop. Configure rate limits on registration and authorization at the proxy.
 
@@ -99,9 +99,15 @@ The MCP server exposes the signed-in account's REST capabilities as tools:
 - **Settings and secrets:** `get_slack_settings`, `set_slack_channel`, `update_slack_settings`, `get_storage_settings`, `get_storage_usage`, `update_storage_settings`, and the credential-revealing `get_slack_secrets` and `get_storage_secrets`.
 - **Push:** `get_push_config`, `get_push_categories`, `set_push_categories`, `add_push_subscription`, `remove_push_subscription`.
 
-**Explicit exceptions:** Ring login/MFA and Google/session sign-in are not exposed as MCP tools; they remain browser/TV flows. Bearer tokens cannot replace cookies or Slack signatures for `/mcp`, and `/mcp` accepts only OAuth bearer tokens.
+**Explicit exceptions:** Ring login/MFA and Google/session sign-in are not exposed as MCP tools; they remain browser/TV flows. Browser cookies and Slack signatures cannot authenticate `/mcp`.
 
 **Security warning:** an approved MCP client, and any agent using it, can read secrets and perform every action the authorizing account is allowed to (including owner and admin actions, and revealing Slack/MEGA credentials). Only approve trusted clients, and review the consent screen's client name and redirect URI.
+
+### MCP automation keys
+
+When remote MCP is enabled, an administrator can create and revoke keys in A-Eye's **Admin → MCP automation keys** section. Choose a name, expiration (1–3650 days), and individual tool permissions; read-only permissions are selected initially. Keys are bound to the creating administrator's account and remain subject to that account's Ring ownership and membership checks. Admin operations, credential access or changes, and Ring membership changes cannot be granted. A key cannot create or manage other keys.
+
+Copy the key when it is created; it is displayed only once and only its hash is stored in MongoDB. Configure a compatible client to send `Authorization: Bearer <key>` to the public `/mcp` endpoint over HTTPS. Keys do not authenticate direct REST calls, and only selected tools appear to the client. Revocation and expiry apply to subsequent requests; a tool action already running may complete. Treat keys as passwords and revoke any exposed key. Availability of API-key support in a particular MCP client, including Muse, is not guaranteed.
 
 Run `npm run test:oauth` and `npm run test:mcp` for focused tests.
 

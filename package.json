@@ -33,7 +33,7 @@
     "list-services": "forever list",
     "stop-service": "forever stop 0",
     "test": "jest",
-    "test:mcp": "node --test src/helpers/mcpHelper/index.node-test.mjs src/helpers/eventChatHelper/mcp.node-test.mjs",
+    "test:mcp": "node --test src/helpers/mcpHelper/index.node-test.mjs src/helpers/eventChatHelper/mcp.node-test.mjs src/helpers/authHelper/apiKeys.node-test.mjs",
     "test:oauth": "node --test src/helpers/authHelper/oauth.node-test.mjs"
   },
   "author": "",

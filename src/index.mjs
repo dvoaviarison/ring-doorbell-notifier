@@ -11,6 +11,7 @@ import { createAccessMiddleware, createGoogleAuth } from './helpers/authHelper/g
 import { createOAuth } from './helpers/authHelper/oauth.mjs';
 import { createMcpRouter } from './helpers/mcpHelper/index.mjs';
 import { createAdminStore, createAdminGuard, createAdminRouter } from './helpers/authHelper/admin.mjs';
+import { createApiKeys } from './helpers/authHelper/apiKeys.mjs';
 import { setupApiDocs } from './helpers/apiDocsHelper/index.mjs';
 import {
   getOAuthCollections,
@@ -32,7 +33,8 @@ import {
   storeRefreshToken,
   deleteAccountRefreshToken,
   getRingOwnershipCollection,
-  getAdminCollection
+  getAdminCollection,
+  getApiKeyCollection
 } from './helpers/dbHelper/index.mjs';
 import { eventCategories, eventCategoryList } from './helpers/eventCategories/index.mjs';
 import { getPushConfiguration } from './helpers/notificationHelper/push.mjs';
@@ -99,15 +101,18 @@ const oauthConfigured = (env.MCP_PUBLIC_ORIGIN ?? '').trim() !== '';
 const oauth = oauthConfigured
   ? await createOAuth({ env, ...await getOAuthCollections(), googleAuth, logger })
   : null;
+const apiKeys = oauth ? createApiKeys(await getApiKeyCollection(), logger) : null;
 if (oauth) oauth.setup(app);
 else logger.info('OAuth bearer authentication and MCP are disabled: MCP_PUBLIC_ORIGIN is not set.');
 app.use(express.json({ verify: captureRawBody }));
 app.use(express.urlencoded({ extended: true, verify: captureRawBody }));
 googleAuth.setup(app);
 app.use(createAccessMiddleware(googleAuth, req => resolveSlackAccount(req, async () =>
-  await getSlackSigningCandidates(), logger), oauth));
-if (oauth) app.use('/mcp', createMcpRouter({ port, logger, allowedOrigin: new URL(oauth.resource).origin }));
+  await getSlackSigningCandidates(), logger), oauth, apiKeys));
+if (oauth) app.use('/mcp', createMcpRouter({ port, logger, allowedOrigin: new URL(oauth.resource).origin, apiKeys }));
 
+if (apiKeys) app.use('/settings/admin/mcp-keys', apiKeys.router(admins,
+  env.GOOGLE_ALLOWED_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean)));
 app.use('/settings/admin', createAdminRouter(admins, ownership, logger,
   env.GOOGLE_ALLOWED_ORIGINS.split(',').map(origin => origin.trim()).filter(Boolean)));
 app.post('/capture', createAdminGuard(admins, logger, true));

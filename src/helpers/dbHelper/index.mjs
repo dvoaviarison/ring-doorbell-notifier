@@ -40,6 +40,11 @@ export async function getAdminCollection() {
     return client.db(dbName).collection('administrators');
 }
 
+export async function getApiKeyCollection() {
+    await client.connect();
+    return client.db(dbName).collection('mcpApiKeys');
+}
+
 export async function deleteAccountRefreshToken(email) {
     const accountEmail = normalizeEmail(email);
     await client.connect();
