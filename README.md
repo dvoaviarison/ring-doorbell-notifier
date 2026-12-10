@@ -91,7 +91,7 @@ OAuth clients, grants, sessions, codes and tokens are persisted in MongoDB's `oa
 
 ### MCP tool coverage
 
-The MCP server exposes the signed-in account's REST capabilities as tools:
+The MCP server exposes the signed-in account's REST capabilities as tools, plus the doorbell resource described below:
 
 - **Events and video:** `list_events`, `search_event_history`, `event_thumbnail`, and `event_video` (ranged reads of up to 1 MiB; continue with the next byte `offset`), all scoped to the account's own events; `chat_about_events`.
 - **Cameras:** `list_cameras`, `refresh_cameras`, `camera_snapshot`, `camera_battery`, `capture`, `ring_status`, and live control (`start_live_view`, `stop_live_view`, `activate_camera_speaker`).
@@ -101,13 +101,15 @@ The MCP server exposes the signed-in account's REST capabilities as tools:
 
 **Explicit exceptions:** Ring login/MFA and Google/session sign-in are not exposed as MCP tools; they remain browser/TV flows. Browser cookies and Slack signatures cannot authenticate `/mcp`.
 
+**Doorbell presses:** MCP clients can subscribe to the `ring://doorbell/presses/latest` resource. When Ring reports a doorbell press, the server sends the standard `notifications/resources/updated` notification; clients can then read the resource for the press details (`description`, `timestamp`, `cameraName`, and, when available, `eventId`). This is separate from browser push notifications. The resource contains only the latest press in server memory; it is not durable across server restarts and does not provide event history. MCP uses stateful Streamable HTTP sessions for subscriptions; clients must keep/reconnect with their MCP session. Sessions expire after 30 minutes without a request, and multi-instance deployments need sticky routing.
+
 **Security warning:** an approved MCP client, and any agent using it, can read secrets and perform every action the authorizing account is allowed to (including owner and admin actions, and revealing Slack/MEGA credentials). Only approve trusted clients, and review the consent screen's client name and redirect URI.
 
 ### MCP automation keys
 
-When remote MCP is enabled, an administrator can create and revoke keys in A-Eye's **Admin → MCP automation keys** section. Choose a name, expiration (1–3650 days), and individual tool permissions; read-only permissions are selected initially. Keys are bound to the creating administrator's account and remain subject to that account's Ring ownership and membership checks. Admin operations, credential access or changes, and Ring membership changes cannot be granted. A key cannot create or manage other keys.
+When remote MCP is enabled, an administrator can create and revoke keys in A-Eye's **Admin → MCP automation keys** section. Choose a name, expiration (1–3650 days), and individual tool/resource permissions; read-only permissions are selected initially. Keys are bound to the creating administrator's account and remain subject to that account's Ring ownership and membership checks. Admin operations, credential access or changes, and Ring membership changes cannot be granted. A key cannot create or manage other keys.
 
-Copy the key when it is created; it is displayed only once and only its hash is stored in MongoDB. Configure a compatible client to send `Authorization: Bearer <key>` to the public `/mcp` endpoint over HTTPS. Keys do not authenticate direct REST calls, and only selected tools appear to the client. Revocation and expiry apply to subsequent requests; a tool action already running may complete. Treat keys as passwords and revoke any exposed key. Availability of API-key support in a particular MCP client, including Muse, is not guaranteed.
+Copy the key when it is created; it is displayed only once and only its hash is stored in MongoDB. Configure a compatible client to send `Authorization: Bearer <key>` to the public `/mcp` endpoint over HTTPS. Keys do not authenticate direct REST calls, and only selected tools/resources appear to the client. The `Receive Ring doorbell press events` permission grants access to the subscribable resource. Revocation and expiry apply to subsequent requests; an active stream may need to reconnect to observe revocation. Treat keys as passwords and revoke any exposed key. Availability of API-key support in a particular MCP client, including Muse, is not guaranteed.
 
 Run `npm run test:oauth` and `npm run test:mcp` for focused tests.
 

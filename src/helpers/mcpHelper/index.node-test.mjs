@@ -2,9 +2,12 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { createMcpRouter } from './index.mjs';
+import { publishDoorbellPress } from './doorbellPresses.mjs';
 
 let server;
 let endpoint;
+const sessions = new Map();
+const doorbellPressUri = 'ring://doorbell/presses/latest';
 const eventA = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const eventB = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const calls = [];
@@ -16,6 +19,7 @@ before(async () => {
     const token = req.get('authorization');
     if (!['Bearer alice', 'Bearer bob', 'Bearer admin'].includes(token)) return res.sendStatus(401);
     req.user = token.slice(7);
+    req.accountEmail = `${req.user}@example.com`;
     next();
   });
   app.get('/events', (req, res) => {
@@ -52,23 +56,32 @@ after(async () => {
 });
 
 async function rpc(method, params, token = 'alice') {
+  if (method !== 'initialize' && !sessions.has(token)) {
+    await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } }, token);
+  }
+  const sessionId = sessions.get(token);
   const response = await fetch(endpoint, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${token}`,
       'content-type': 'application/json',
-      accept: 'application/json, text/event-stream'
+      accept: 'application/json, text/event-stream',
+      ...(method !== 'initialize' && sessionId ? { 'mcp-session-id': sessionId } : {})
     },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) })
   });
+  if (method === 'initialize') sessions.set(token, response.headers.get('mcp-session-id'));
   return { status: response.status, ...(response.headers.get('content-type')?.includes('json') ? await response.json() : {}) };
 }
 
-test('exposes a standard stateless MCP server and account-scoped events', async () => {
+test('exposes a stateful MCP server and account-scoped events', async () => {
   const initialized = await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
   assert.equal(initialized.result.serverInfo.name, 'ring-doorbell-notifier');
+  assert.ok(sessions.get('alice'));
   const tools = await rpc('tools/list');
   assert.ok(tools.result.tools.some(tool => tool.name === 'list_events'));
+  const resources = await rpc('resources/list');
+  assert.ok(resources.result.resources.some(resource => resource.uri === doorbellPressUri));
   const alice = await rpc('tools/call', { name: 'list_events', arguments: { day: '2026-01-01', ringAccountId: 'other-account' } });
   const bob = await rpc('tools/call', { name: 'list_events', arguments: {} }, 'bob');
   assert.equal(JSON.parse(alice.result.content[0].text)[0].id, eventA);
@@ -78,6 +91,75 @@ test('exposes a standard stateless MCP server and account-scoped events', async 
   assert.equal(calls[0].query.ringAccountId, undefined);
   const search = await rpc('tools/call', { name: 'search_event_history', arguments: {} }, 'bob');
   assert.equal(JSON.parse(search.result.content[0].text).events[0].id, eventB);
+});
+
+test('subscribed MCP clients receive account-scoped doorbell press updates', async () => {
+  const aliceSession = sessions.get('alice');
+  const bobRead = await rpc('resources/read', { uri: doorbellPressUri }, 'bob');
+  assert.deepEqual(JSON.parse(bobRead.result.contents[0].text), { event: null });
+  const subscribed = await rpc('resources/subscribe', { uri: doorbellPressUri });
+  assert.deepEqual(subscribed.result, {});
+
+  const abort = new AbortController();
+  const stream = await fetch(endpoint, {
+    headers: {
+      authorization: 'Bearer alice',
+      accept: 'text/event-stream',
+      'mcp-session-id': aliceSession
+    },
+    signal: abort.signal
+  });
+  assert.equal(stream.status, 200);
+  const reader = stream.body.getReader();
+  const decoder = new TextDecoder();
+  const notification = (async () => {
+    let received = '';
+    while (!received.includes('notifications/resources/updated')) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error('MCP event stream closed before the doorbell update arrived.');
+      received += decoder.decode(value, { stream: true });
+    }
+    return received;
+  })();
+
+  await publishDoorbellPress({
+    description: 'Someone pressed the doorbell',
+    timestamp: new Date('2026-12-09T19:00:00.000Z'),
+    cameraName: 'Front Door',
+    eventId: 'ring-event-1'
+  }, 'alice@example.com');
+  let timeout;
+  const received = await Promise.race([
+    notification,
+    new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('Timed out waiting for MCP doorbell update.')), 2000);
+    })
+  ]).finally(() => clearTimeout(timeout));
+  assert.match(received, /ring:\/\/doorbell\/presses\/latest/);
+
+  const latest = await rpc('resources/read', { uri: doorbellPressUri });
+  assert.deepEqual(JSON.parse(latest.result.contents[0].text), {
+    event: {
+      description: 'Someone pressed the doorbell',
+      timestamp: '2026-12-09T19:00:00.000Z',
+      cameraName: 'Front Door',
+      eventId: 'ring-event-1'
+    }
+  });
+  const bobStillHasNoEvent = await rpc('resources/read', { uri: doorbellPressUri }, 'bob');
+  assert.deepEqual(JSON.parse(bobStillHasNoEvent.result.contents[0].text), { event: null });
+
+  await rpc('resources/unsubscribe', { uri: doorbellPressUri });
+  await reader.cancel();
+  abort.abort();
+  await fetch(endpoint, {
+    method: 'DELETE',
+    headers: {
+      authorization: 'Bearer alice',
+      'mcp-session-id': aliceSession
+    }
+  });
+  sessions.delete('alice');
 });
 
 test('backend authorization failures remain tool errors', async () => {
@@ -126,7 +208,7 @@ test('rejects browser requests from an untrusted origin', async () => {
 });
 
 test('accepts requests from the configured MCP origin', async () => {
-  const response = await fetch(endpoint, {
+  const initialized = await fetch(endpoint, {
     method: 'POST',
     headers: {
       authorization: 'Bearer alice',
@@ -134,7 +216,22 @@ test('accepts requests from the configured MCP origin', async () => {
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream'
     },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })
+    body: JSON.stringify({
+      jsonrpc: '2.0', id: 1, method: 'initialize',
+      params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } }
+    })
+  });
+  assert.equal(initialized.status, 200);
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer alice',
+      origin: 'https://mcp.example',
+      'mcp-session-id': initialized.headers.get('mcp-session-id'),
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream'
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })
   });
   assert.equal(response.status, 200);
 });

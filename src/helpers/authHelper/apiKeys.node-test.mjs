@@ -31,6 +31,7 @@ const collection = {
 const logger = { error() {} };
 const keys = createApiKeys(collection, logger);
 const admin = { async isAdmin(email) { return email === 'admin@example.com' || email === 'other@example.com'; } };
+const mcpSessions = new Map();
 let server;
 let base;
 
@@ -68,11 +69,23 @@ function manage(method, path = '', body, user = 'admin@example.com', origin = 'h
     ...(body ? { body: JSON.stringify(body) } : {})
   });
 }
-function rpc(token, method, params) {
-  return request('/mcp', {
-    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
+async function rpc(token, method, params) {
+  if (method !== 'initialize' && !mcpSessions.has(token)) {
+    await rpc(token, 'initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+  }
+  const sessionId = mcpSessions.get(token);
+  const response = await request('/mcp', {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      ...(method !== 'initialize' && sessionId ? { 'mcp-session-id': sessionId } : {})
+    },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, ...(params ? { params } : {}) })
   });
+  if (method === 'initialize' && response.ok) mcpSessions.set(token, response.headers.get('mcp-session-id'));
+  return response;
 }
 
 test('key management enforces session, owner, origin, allowed permissions, and expiration', async () => {
@@ -95,6 +108,7 @@ test('key management enforces session, owner, origin, allowed permissions, and e
   assert.equal(list.keys[0].id, id);
   assert.equal(JSON.stringify(list).includes(token), false);
   assert.ok(list.permissions.some(permission => permission.name === 'list_events' && permission.readOnly));
+  assert.ok(list.permissions.some(permission => permission.name === 'subscribe_doorbell_presses' && permission.readOnly));
   assert.ok(list.permissions.some(permission => permission.name === 'refresh_cameras' && !permission.readOnly));
   assert.ok(!list.permissions.some(permission => ['capture', 'get_slack_secrets', 'invite_member'].includes(permission.name)));
   assert.equal((await (await manage('GET', '', undefined, 'other@example.com')).json()).keys.length, 0);
@@ -109,6 +123,8 @@ test('key management enforces session, owner, origin, allowed permissions, and e
 
 test('MCP key exposes only selected tools and revocation immediately stops requests', async () => {
   const created = await (await manage('POST', '', { name: 'client', permissions: ['list_events', 'refresh_cameras'], days: 1 })).json();
+  const resources = await (await rpc(created.token, 'resources/list')).json();
+  assert.ok(!resources.result?.resources?.some(resource => resource.uri === 'ring://doorbell/presses/latest'));
   const list = await (await rpc(created.token, 'tools/list')).json();
   assert.deepEqual(list.result.tools.map(tool => tool.name).sort(), ['list_events', 'refresh_cameras']);
   const events = await (await rpc(created.token, 'tools/call', { name: 'list_events', arguments: {} })).json();
@@ -119,6 +135,19 @@ test('MCP key exposes only selected tools and revocation immediately stops reque
   assert.ok(forbidden.error || forbidden.result?.isError);
   assert.equal((await manage('DELETE', `/${created.id}`)).status, 204);
   assert.equal((await rpc(created.token, 'tools/list')).status, 401);
+});
+
+test('MCP key requires and honors the doorbell event permission', async () => {
+  const created = await (await manage('POST', '', {
+    name: 'doorbell-events', permissions: ['subscribe_doorbell_presses'], days: 1
+  })).json();
+  const resources = await (await rpc(created.token, 'resources/list')).json();
+  assert.ok(resources.result.resources.some(resource => resource.uri === 'ring://doorbell/presses/latest'));
+  const subscribed = await (await rpc(created.token, 'resources/subscribe', {
+    uri: 'ring://doorbell/presses/latest'
+  })).json();
+  assert.deepEqual(subscribed.result, {});
+  await manage('DELETE', `/${created.id}`);
 });
 
 test('internal capabilities are single-use, path-bound, loopback-only, and revoked with their key', async () => {

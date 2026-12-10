@@ -62,6 +62,7 @@ import { trackPendingUpload } from '../helpers/fileHelper/pendingUpload.mjs';
 import { purgeLocalFiles } from '../helpers/fileHelper/index.mjs';
 import { getMegaCredentials, getSlackSettings, storeVideoEvent } from '../helpers/dbHelper/index.mjs';
 import { notifyPushSubscribers } from '../helpers/notificationHelper/push.mjs';
+import { getLatestDoorbellPress } from '../helpers/mcpHelper/doorbellPresses.mjs';
 import { archiveOldEventsIfStorageFull } from '../helpers/uploadHelper/storageCleanup.mjs';
 
 describe('handleRingNotification', () => {
@@ -504,7 +505,8 @@ describe('handleRingNotification', () => {
             android_config: {
                 category: 'com.ring.pn.live-event.ding',
                 body: 'Someone pressed the doorbell'
-            }
+            },
+            data: { event: { ding: { id: 'ring-doorbell-event' } } }
         }, accountEmail);
         expect(notifyPushSubscribers).toHaveBeenCalledTimes(1);
         expect(notifyPushSubscribers).toHaveBeenCalledWith(expect.objectContaining({
@@ -512,6 +514,12 @@ describe('handleRingNotification', () => {
             cameraName: 'Front door',
             isDoorbellPress: true
         }), accountEmail);
+        expect(getLatestDoorbellPress(accountEmail)).toEqual({
+            description: 'Someone pressed the doorbell',
+            timestamp: expect.any(String),
+            cameraName: 'Front door',
+            eventId: 'ring-doorbell-event'
+        });
 
         finishUpload('https://mega.example/video');
         await new Promise(setImmediate);

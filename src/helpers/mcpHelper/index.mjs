@@ -1,9 +1,12 @@
 import { Router } from 'express';
+import { randomUUID } from 'node:crypto';
 import { request } from 'node:http';
 import { Readable } from 'node:stream';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { ErrorCode, McpError, SubscribeRequestSchema, UnsubscribeRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { getLatestDoorbellPress, subscribeToDoorbellPresses } from './doorbellPresses.mjs';
 
 const text = z.string();
 const email = text.describe('Google account email.');
@@ -11,6 +14,10 @@ const cameraName = text.describe('Ring camera name.');
 const sessionId = text.describe('Live WebRTC session ID.');
 const eventId = text.regex(/^[a-f\d]{24}$/i).describe('Event ID from the authenticated account.');
 const categories = z.array(z.enum(['delivery', 'vehicle', 'person', 'animal', 'trash', 'uncategorized']));
+const doorbellPressUri = 'ring://doorbell/presses/latest';
+const sessionTtlMs = 30 * 60 * 1000;
+const sessions = new Map();
+const serverDisposers = new WeakMap();
 
 const actions = [
   { name: 'ring_status', description: 'Check the connected Ring account.', method: 'GET', path: () => '/auth/ring/status', input: {} },
@@ -88,8 +95,46 @@ async function readResponse(response) {
   return Buffer.concat(chunks);
 }
 
-export function createMcpServer({ port, logger, headers, apiKey, apiKeys }) {
-  const server = new McpServer({ name: 'ring-doorbell-notifier', version: '1.0.0' });
+export function createMcpServer({ port, logger, headers, apiKey, apiKeys, accountEmail }) {
+  const canSubscribeToDoorbellPresses = typeof accountEmail === 'string' &&
+    (!apiKey || apiKey.permissions.includes('subscribe_doorbell_presses'));
+  const server = new McpServer(
+    { name: 'ring-doorbell-notifier', version: '1.0.0' },
+    canSubscribeToDoorbellPresses ? { capabilities: { resources: { subscribe: true } } } : undefined
+  );
+  let unsubscribe;
+  if (canSubscribeToDoorbellPresses) {
+    server.registerResource(
+      'Latest Ring doorbell press',
+      doorbellPressUri,
+      { description: 'The latest Ring doorbell press for the signed-in account.', mimeType: 'application/json' },
+      async uri => ({
+        contents: [{
+          uri: uri.href,
+          mimeType: 'application/json',
+          text: JSON.stringify({ event: getLatestDoorbellPress(accountEmail) })
+        }]
+      })
+    );
+    server.server.setRequestHandler(SubscribeRequestSchema, async request => {
+      if (request.params.uri !== doorbellPressUri) {
+        throw new McpError(ErrorCode.InvalidParams, 'Unknown subscribable resource.');
+      }
+      if (!unsubscribe) {
+        unsubscribe = subscribeToDoorbellPresses(accountEmail, () =>
+          server.server.sendResourceUpdated({ uri: doorbellPressUri }));
+      }
+      return {};
+    });
+    server.server.setRequestHandler(UnsubscribeRequestSchema, async request => {
+      if (request.params.uri !== doorbellPressUri) {
+        throw new McpError(ErrorCode.InvalidParams, 'Unknown subscribable resource.');
+      }
+      unsubscribe?.();
+      unsubscribe = undefined;
+      return {};
+    });
+  }
   for (const action of actions) {
     if (apiKey && !apiKey.permissions.includes(action.name)) continue;
     server.registerTool(action.name, {
@@ -142,7 +187,16 @@ export function createMcpServer({ port, logger, headers, apiKey, apiKeys }) {
       }
     });
   }
+  serverDisposers.set(server, () => {
+    unsubscribe?.();
+    unsubscribe = undefined;
+  });
   return server;
+}
+
+export function disposeMcpServer(server) {
+  serverDisposers.get(server)?.();
+  serverDisposers.delete(server);
 }
 
 export function createMcpRouter({ port, logger, allowedOrigin, apiKeys }) {
@@ -156,18 +210,98 @@ export function createMcpRouter({ port, logger, allowedOrigin, apiKeys }) {
     return next();
   });
 
+  const closeSession = session => {
+    if (session.closed) return;
+    session.closed = true;
+    if (session.sessionId && sessions.get(session.sessionId) === session) {
+      sessions.delete(session.sessionId);
+    }
+    clearTimeout(session.timeout);
+    session.dispose();
+  };
+  const touchSession = session => {
+    clearTimeout(session.timeout);
+    session.timeout = setTimeout(() => {
+      closeSession(session);
+      void session.server.close().catch(error => logger.error('Could not close an expired MCP session:', error));
+    }, sessionTtlMs);
+    session.timeout.unref?.();
+  };
+  const sessionForRequest = (req, res) => {
+    const sessionId = req.get('mcp-session-id');
+    const session = sessionId ? sessions.get(sessionId) : undefined;
+    if (!session) {
+      res.status(404).json({ jsonrpc: '2.0', error: { code: -32001, message: 'Session not found.' }, id: null });
+      return undefined;
+    }
+    if (session.accountEmail !== req.accountEmail || session.apiKeyDigest !== req.apiKey?.digest) {
+      res.status(403).json({ error: 'This MCP session belongs to a different authenticated account or key.' });
+      return undefined;
+    }
+    touchSession(session);
+    return session;
+  };
+
   router.post('/', async (req, res) => {
-    const server = createMcpServer({ port, logger, headers: { authorization: req.get('authorization') }, apiKey: req.apiKey, apiKeys });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-    res.on('close', () => { void server.close(); });
+    const sessionId = req.get('mcp-session-id');
+    let session;
+    if (sessionId) {
+      session = sessionForRequest(req, res);
+      if (!session) return;
+    } else {
+      const server = createMcpServer({
+        port, logger, headers: { authorization: req.get('authorization') },
+        apiKey: req.apiKey, apiKeys, accountEmail: req.accountEmail
+      });
+      const transport = new StreamableHTTPServerTransport({
+        sessionIdGenerator: randomUUID,
+        enableJsonResponse: true
+      });
+      session = {
+        server, transport, dispose: () => disposeMcpServer(server), accountEmail: req.accountEmail,
+        apiKeyDigest: req.apiKey?.digest, sessionId: undefined, timeout: undefined, closed: false
+      };
+      transport.onclose = () => closeSession(session);
+    }
+
     try {
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
+      if (!sessionId) await session.server.connect(session.transport);
+      await session.transport.handleRequest(req, res, req.body);
+      if (!session.sessionId && session.transport.sessionId) {
+        session.sessionId = session.transport.sessionId;
+        sessions.set(session.sessionId, session);
+        touchSession(session);
+      } else if (!sessionId && !session.transport.sessionId) {
+        closeSession(session);
+        await session.server.close();
+      }
     } catch (error) {
       logger.error('MCP request failed:', error);
+      closeSession(session);
+      await session.server.close();
       if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error' }, id: null });
     }
   });
-  router.all('/', (_req, res) => res.status(405).set('Allow', 'POST').end());
+  router.get('/', async (req, res) => {
+    const session = sessionForRequest(req, res);
+    if (!session) return;
+    try {
+      await session.transport.handleRequest(req, res);
+    } catch (error) {
+      logger.error('MCP stream request failed:', error);
+      if (!res.headersSent) res.status(500).end();
+    }
+  });
+  router.delete('/', async (req, res) => {
+    const session = sessionForRequest(req, res);
+    if (!session) return;
+    try {
+      await session.transport.handleRequest(req, res);
+    } catch (error) {
+      logger.error('MCP session termination failed:', error);
+      if (!res.headersSent) res.status(500).end();
+    }
+  });
+  router.all('/', (_req, res) => res.status(405).set('Allow', 'POST, GET, DELETE').end());
   return router;
 }

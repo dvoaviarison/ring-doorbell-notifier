@@ -17,6 +17,7 @@ export const keyPermissions = [
   { name: 'get_storage_usage', label: 'View storage usage', readOnly: true },
   { name: 'get_push_config', label: 'View push configuration', readOnly: true },
   { name: 'get_push_categories', label: 'View push categories', readOnly: true },
+  { name: 'subscribe_doorbell_presses', label: 'Receive Ring doorbell press events', readOnly: true },
   { name: 'refresh_cameras', label: 'Refresh cameras', readOnly: false },
   { name: 'start_live_view', label: 'Start live view', readOnly: false },
   { name: 'stop_live_view', label: 'Stop live view', readOnly: false },

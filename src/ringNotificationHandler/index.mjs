@@ -12,6 +12,7 @@ import { logger } from "../helpers/logHelper/index.mjs";
 import { getMegaCredentials, getSlackSettings, storeVideoEvent } from '../helpers/dbHelper/index.mjs';
 import { archiveOldEventsIfStorageFull } from '../helpers/uploadHelper/storageCleanup.mjs';
 import { notifyPushSubscribers } from '../helpers/notificationHelper/push.mjs';
+import { publishDoorbellPress } from '../helpers/mcpHelper/doorbellPresses.mjs';
 
 const { env } = process;
 const recordingDurationSec = 10;
@@ -26,14 +27,18 @@ export async function handleRingNotification(camera, notif, emails, ringAccountI
     const accountEmail = accountEmails[0];
     const isDoorbellPress = notif.android_config?.category === doorbellNotificationCategory;
     if (isDoorbellPress) {
+        const dingId = notif.data?.event?.ding?.id;
         const callEvent = {
             description: notif.android_config.body,
             timestamp: new Date(),
             cameraName: camera.name,
-            isDoorbellPress: true
+            isDoorbellPress: true,
+            ...(typeof dingId === 'string' || typeof dingId === 'number' ? { eventId: String(dingId) } : {})
         };
         void Promise.all(accountEmails.map(email => notifyPushSubscribers(callEvent, email)))
             .catch(error => logger.error('Could not send the doorbell call notification:', error));
+        void Promise.all(accountEmails.map(email => publishDoorbellPress(callEvent, email)))
+            .catch(error => logger.error('Could not notify MCP subscribers of the doorbell press:', error));
     }
     let megaCredentials = configuredMegaCredentials;
     if (!megaCredentials) {
