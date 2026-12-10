@@ -73,6 +73,47 @@ export function createEventChatRouter({ getRingAccountId, getEvents, logger,
   const getBridge = () => bridgePromise ??= import('./mcpBridge.mjs').then(({ createMcpBridge }) =>
     createMcpBridge({ port, logger, allowedOrigins: allowedOrigins ?? (env.GOOGLE_ALLOWED_ORIGINS ?? '').split(',').map(x => x.trim()).filter(Boolean), serverFactory: mcpServerFactory }));
 
+  router.post('/voice', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const text = req.body?.text;
+    const apiKey = env.ELEVENLABS_API_KEY || env.ELEVEN_LABS_API_KEY;
+    const voiceId = env.ELEVENLABS_VOICE_ID;
+    if (!apiKey || !voiceId) {
+      return res.status(503).json({ error: 'Callie voice is not configured.' });
+    }
+    if (typeof text !== 'string' || !text.trim() || text.length > 4000) {
+      return res.status(400).json({ error: 'Voice text must contain 1 to 4,000 characters.' });
+    }
+    try {
+      const response = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`, {
+        method: 'POST',
+        headers: {
+          'xi-api-key': apiKey,
+          'content-type': 'application/json',
+          accept: 'audio/mpeg'
+        },
+        body: JSON.stringify({
+          text: text.trim(),
+          model_id: env.ELEVENLABS_MODEL_ID || 'eleven_turbo_v2_5'
+        })
+      });
+      if (!response.ok) {
+        logger.error(`ElevenLabs text-to-speech failed with HTTP ${response.status}.`);
+        return res.status(502).json({ error: 'Could not generate Callie voice.' });
+      }
+      const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+      if (!contentType.startsWith('audio/')) {
+        logger.error('ElevenLabs returned a non-audio text-to-speech response.');
+        return res.status(502).json({ error: 'Could not generate Callie voice.' });
+      }
+      res.set('Content-Type', contentType);
+      res.send(Buffer.from(await response.arrayBuffer()));
+    } catch (error) {
+      logger.error('ElevenLabs text-to-speech request failed:', error);
+      return res.status(502).json({ error: 'Could not generate Callie voice.' });
+    }
+  });
+
   router.post('/confirm', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!mcpEnabled) return res.status(404).json({ error: 'Confirmations are unavailable.' });
