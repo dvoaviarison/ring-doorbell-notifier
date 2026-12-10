@@ -27,6 +27,9 @@ export const keyPermissions = [
 ];
 
 const allowedPermissions = new Set(keyPermissions.map(permission => permission.name));
+const hasValidPermissions = permissions => Array.isArray(permissions) && permissions.length > 0 &&
+  permissions.every(permission => allowedPermissions.has(permission)) &&
+  new Set(permissions).size === permissions.length;
 const hash = value => createHash('sha256').update(value).digest('hex');
 const keyPattern = /^rdn_[A-Za-z0-9_-]{43}$/;
 const capabilityPattern = /^rdni_[A-Za-z0-9_-]{43}$/;
@@ -41,9 +44,7 @@ export function createApiKeys(collection, logger) {
 
   async function create(owner, name, permissions, days) {
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 100 ||
-        !Array.isArray(permissions) || !permissions.length ||
-        permissions.some(permission => !allowedPermissions.has(permission)) ||
-        new Set(permissions).size !== permissions.length ||
+        !hasValidPermissions(permissions) ||
         !Number.isInteger(days) || days < 1 || days > 3650) {
       throw new TypeError('Provide a name, valid permissions, and an expiration from 1 to 3650 days.');
     }
@@ -137,6 +138,23 @@ export function createApiKeys(collection, logger) {
         if (error instanceof TypeError) return res.status(400).json({ error: error.message });
         logger.error('Could not create automation key:', error);
         return res.status(503).json({ error: 'Could not create automation key.' });
+      }
+    });
+    routes.put('/:id', async (req, res) => {
+      if (!/^[a-f0-9]{32}$/.test(req.params.id)) return res.status(400).json({ error: 'Invalid key ID.' });
+      if (!hasValidPermissions(req.body?.permissions)) {
+        return res.status(400).json({ error: 'Choose at least one valid permission.' });
+      }
+      try {
+        const result = await collection.updateOne(
+          { id: req.params.id, owner: req.accountEmail },
+          { $set: { permissions: req.body.permissions, updatedAt: new Date() } }
+        );
+        if (!result.matchedCount) return res.status(404).json({ error: 'Automation key not found.' });
+        return res.status(204).end();
+      } catch (error) {
+        logger.error('Could not update automation key permissions:', error);
+        return res.status(503).json({ error: 'Could not update automation key permissions.' });
       }
     });
     routes.delete('/:id', async (req, res) => {

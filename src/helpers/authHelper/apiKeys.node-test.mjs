@@ -26,6 +26,12 @@ const collection = {
       }
     }
     return { deletedCount: 0 };
+  },
+  async updateOne(query, update) {
+    const record = [...records.values()].find(item => item.id === query.id && item.owner === query.owner);
+    if (!record) return { matchedCount: 0 };
+    Object.assign(record, update.$set);
+    return { matchedCount: 1 };
   }
 };
 const logger = { error() {} };
@@ -147,6 +153,24 @@ test('MCP key requires and honors the doorbell event permission', async () => {
     uri: 'ring://doorbell/presses/latest'
   })).json();
   assert.deepEqual(subscribed.result, {});
+  await manage('DELETE', `/${created.id}`);
+});
+
+test('existing MCP keys can update live-view and doorbell subscription permissions without rotating the key', async () => {
+  const created = await (await manage('POST', '', { name: 'home-assistant', permissions: ['list_events'], days: 1 })).json();
+  const permissions = ['list_events', 'start_live_view', 'stop_live_view', 'subscribe_doorbell_presses'];
+  assert.equal((await manage('PUT', `/${created.id}`, { permissions }, 'other@example.com')).status, 404);
+  assert.equal((await manage('PUT', `/${created.id}`, { permissions: [] })).status, 400);
+  assert.equal((await manage('PUT', `/${created.id}`, { permissions: [...permissions, 'unknown'] })).status, 400);
+  assert.equal((await manage('PUT', `/${created.id}`, { permissions }, 'admin@example.com')).status, 204);
+
+  const listed = await (await manage('GET')).json();
+  assert.deepEqual(listed.keys.find(key => key.id === created.id).permissions, permissions);
+  const tools = await (await rpc(created.token, 'tools/list')).json();
+  assert.deepEqual(tools.result.tools.map(tool => tool.name).sort(),
+    ['list_events', 'start_live_view', 'stop_live_view']);
+  const resources = await (await rpc(created.token, 'resources/list')).json();
+  assert.ok(resources.result.resources.some(resource => resource.uri === 'ring://doorbell/presses/latest'));
   await manage('DELETE', `/${created.id}`);
 });
 
