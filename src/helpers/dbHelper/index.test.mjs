@@ -46,6 +46,8 @@ import { purgeLocalFiles } from '../fileHelper/index.mjs';
 import {
     getVideoEventsForDay,
     getVideoEventsForChat,
+    getVideoEventsForDeletion,
+    deleteVideoEvent,
     getVideoEventThumbnailLink,
     getVideoEventMegaLink,
     getOldestVideoEventsToArchive,
@@ -114,8 +116,21 @@ describe('Ring refresh token persistence', () => {
             key: 'account:person@example.com:refreshToken',
             accountEmail: 'person@example.com'
         });
-
         expect(client.close).not.toHaveBeenCalled();
+    });
+
+    it('scopes event deletion reads and writes to the Ring account', async () => {
+        const id = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+        eventCursor.toArray.mockResolvedValue([{ _id: new ObjectId(id), megaLink: 'link' }]);
+        client.deleteOne.mockResolvedValue({ deletedCount: 1 });
+        await expect(getVideoEventsForDeletion([id], '123')).resolves.toEqual([{ id, megaLink: 'link' }]);
+        expect(client.find).toHaveBeenCalledWith(
+            { ringAccountId: '123', _id: { $in: [expect.objectContaining({ value: id })] } },
+            expect.any(Object)
+        );
+        await expect(deleteVideoEvent(id, '123')).resolves.toBe(1);
+        expect(client.deleteOne).toHaveBeenCalledWith({ _id: expect.objectContaining({ value: id }), ringAccountId: '123' });
+        await expect(getVideoEventsForDeletion([id], undefined)).rejects.toThrow('verified Ring account ID');
     });
 
     it('atomically claims each Ring event and only treats duplicate keys as already processed', async () => {

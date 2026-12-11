@@ -569,6 +569,51 @@
             "$ref": "#/components/responses/ServerError"
           }
         }
+      },
+      "delete": {
+        "tags": ["Events"],
+        "summary": "Delete events and their recordings",
+        "description": "Permanently deletes up to 100 events belonging to the caller's Ring account, including their MEGA recordings and thumbnails. Missing IDs are reported without revealing other accounts' events. A failed file deletion leaves its event in place for retry; the configured MEGA account must match the one recorded for the event.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["ids"],
+                "properties": {
+                  "ids": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "uniqueItems": true,
+                    "items": { "type": "string", "pattern": "^[a-fA-F0-9]{24}$" }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deletion results, including IDs not found in the caller's account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["deletedIds", "failedIds", "notFoundIds"],
+                  "properties": {
+                    "deletedIds": { "type": "array", "items": { "type": "string" } },
+                    "failedIds": { "type": "array", "items": { "type": "string" } },
+                    "notFoundIds": { "type": "array", "items": { "type": "string" } }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "500": { "description": "Deletion failed; completed and failed IDs are reported when available" }
+        }
       }
     },
     "/events/{id}/video": {

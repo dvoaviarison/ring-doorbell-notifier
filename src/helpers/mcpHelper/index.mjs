@@ -25,6 +25,7 @@ const actions = [
   { name: 'refresh_cameras', description: 'Refresh camera notifications. Requires Ring account ownership.', method: 'POST', path: () => '/cameras/refresh', input: {} },
   { name: 'capture', description: 'Start a camera recording. Requires administrator permission.', method: 'POST', path: () => '/capture', input: { cameraName }, body: a => a },
   { name: 'list_events', description: 'List events belonging to the signed-in account. Use day or both start and end for a local calendar day.', method: 'GET', path: () => '/events', input: { day: text.optional(), start: text.optional(), end: text.optional() }, query: a => a },
+  { name: 'delete_events', description: 'Permanently delete up to 100 events and their MEGA recordings and thumbnails from the signed-in Ring account.', method: 'DELETE', path: () => '/events', input: { ids: z.array(eventId).min(1).max(100) }, body: a => a },
   { name: 'search_event_history', description: 'Search up to 500 recent events belonging to the signed-in account, optionally within inclusive start and exclusive end UTC ISO timestamps.', method: 'GET', path: () => '/events/search', input: { start: text.optional(), end: text.optional() }, query: a => a },
   { name: 'event_thumbnail', description: 'Retrieve a thumbnail for an event in the signed-in account.', method: 'GET', path: a => `/events/${encodeURIComponent(a.id)}/thumbnail`, input: { id: eventId }, image: true },
   { name: 'event_video', description: 'Read up to 1 MiB of a video from an event in the signed-in account. Continue using the next byte offset until the returned range reaches the total size.', method: 'GET', path: a => `/events/${encodeURIComponent(a.id)}/video`, input: { id: eventId, offset: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER - 1048575).optional() }, video: true },
@@ -150,6 +151,7 @@ export function createMcpServer({ port, logger, headers, apiKey, apiKeys, accoun
       }
       try {
         const body = action.body?.(args);
+        const serializedBody = body ? JSON.stringify(body) : undefined;
         const authorization = apiKey
           ? `Bearer ${apiKeys.issueCapability(apiKey, action.name, action.method, url.pathname)}`
           : undefined;
@@ -158,10 +160,10 @@ export function createMcpServer({ port, logger, headers, apiKey, apiKeys, accoun
           headers: {
             ...headers,
             ...(authorization ? { authorization } : {}),
-            ...(body ? { 'content-type': 'application/json' } : {}),
+            ...(serializedBody ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(serializedBody) } : {}),
             ...(action.video ? { range: `bytes=${args.offset ?? 0}-${(args.offset ?? 0) + 1048575}` } : {})
           },
-          ...(body ? { body: JSON.stringify(body) } : {}),
+          ...(serializedBody ? { body: serializedBody } : {}),
           signal: AbortSignal.timeout(60000)
         });
         const data = await readResponse(response);

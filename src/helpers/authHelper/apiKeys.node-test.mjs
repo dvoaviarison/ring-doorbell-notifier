@@ -54,6 +54,7 @@ before(async () => {
   app.use(createAccessMiddleware(auth, () => undefined, { authenticate: (_req, res) => res.sendStatus(401) }, keys));
   app.use('/settings/admin/mcp-keys', keys.router(admin, ['http://localhost:5173']));
   app.get('/events', (req, res) => res.json({ owner: req.accountEmail }));
+  app.delete('/events', (req, res) => res.json({ owner: req.accountEmail, ids: req.body.ids }));
   app.post('/cameras/refresh', (req, res) => res.json({ owner: req.accountEmail }));
   server = await new Promise(resolve => {
     const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
@@ -141,6 +142,27 @@ test('MCP key exposes only selected tools and revocation immediately stops reque
   assert.ok(forbidden.error || forbidden.result?.isError);
   assert.equal((await manage('DELETE', `/${created.id}`)).status, 204);
   assert.equal((await rpc(created.token, 'tools/list')).status, 401);
+});
+
+test('event deletion requires an explicitly granted destructive permission', async () => {
+  const readOnly = await (await manage('POST', '', { name: 'reader', permissions: ['list_events'], days: 1 })).json();
+  const forbidden = await (await rpc(readOnly.token, 'tools/call', {
+    name: 'delete_events', arguments: { ids: ['aaaaaaaaaaaaaaaaaaaaaaaa'] }
+  })).json();
+  assert.ok(forbidden.error || forbidden.result?.isError);
+  const created = await (await manage('POST', '', { name: 'deleter', permissions: ['delete_events'], days: 1 })).json();
+  const list = await (await rpc(created.token, 'tools/list')).json();
+  const tool = list.result.tools.find(item => item.name === 'delete_events');
+  assert.equal(tool.annotations.destructiveHint, true);
+  assert.equal(tool.annotations.readOnlyHint, false);
+  const result = await (await rpc(created.token, 'tools/call', {
+    name: 'delete_events', arguments: { ids: ['aaaaaaaaaaaaaaaaaaaaaaaa'] }
+  })).json();
+  assert.deepEqual(JSON.parse(result.result.content[0].text), {
+    owner: 'admin@example.com', ids: ['aaaaaaaaaaaaaaaaaaaaaaaa']
+  });
+  await manage('DELETE', `/${readOnly.id}`);
+  await manage('DELETE', `/${created.id}`);
 });
 
 test('MCP key requires and honors the doorbell event permission', async () => {

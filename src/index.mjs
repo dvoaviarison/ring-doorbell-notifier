@@ -20,6 +20,8 @@ import {
   getVideoEventThumbnailLink,
   getVideoEventsForDay,
   getVideoEventsForChat,
+  getVideoEventsForDeletion,
+  deleteVideoEvent,
   storePushSubscription,
   getPushCategories,
   setPushCategories,
@@ -49,6 +51,7 @@ import { createRingOwnershipRouter, createRingOwnershipStore } from './helpers/r
 import { createRingAccessMiddleware } from './helpers/ringOwnershipHelper/access.mjs';
 import { createEventChatRouter } from './helpers/eventChatHelper/index.mjs';
 import { createEventSearchRouter } from './helpers/eventSearchHelper/index.mjs';
+import { createEventDeleteRouter } from './helpers/eventDeleteHelper/index.mjs';
 import express from 'express';
 import { readFileSync } from 'node:fs';
 import path from 'path';
@@ -181,6 +184,12 @@ app.use('/events/search', createEventSearchRouter({
   getRingAccountId: owner => ringAccounts.getRingAccountId(owner),
   getEvents: getVideoEventsForChat,
   logger
+}));
+app.use('/events', createEventDeleteRouter({
+  getRingAccountId: owner => ringAccounts.getRingAccountId(owner),
+  getEvents: getVideoEventsForDeletion,
+  deleteEvent: deleteVideoEvent,
+  getMegaSettings, openMegaStorage, logger
 }));
 app.use('/events/chat', createEventChatRouter({
   getRingAccountId: owner => ringAccounts.getRingAccountId(owner),

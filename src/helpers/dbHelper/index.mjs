@@ -446,6 +446,25 @@ export async function getVideoEventsForChat(ringAccountId, start, end) {
     }
 }
 
+export async function getVideoEventsForDeletion(ids, ringAccountId) {
+    const accountId = validateRingAccountId(ringAccountId);
+    await client.connect();
+    const events = await client.db(dbName).collection(eventsCollectionName).find(
+        { ringAccountId: accountId, _id: { $in: ids.map(id => new ObjectId(id)) } },
+        { projection: { _id: 1, megaLink: 1, thumbnailLink: 1, megaAccountEmail: 1 } }
+    ).toArray();
+    return events.map(({ _id, ...event }) => ({ ...event, id: _id.toString() }));
+}
+
+export async function deleteVideoEvent(id, ringAccountId) {
+    const accountId = validateRingAccountId(ringAccountId);
+    await client.connect();
+    const result = await client.db(dbName).collection(eventsCollectionName).deleteOne({
+        _id: new ObjectId(id), ringAccountId: accountId
+    });
+    return result.deletedCount;
+}
+
 export async function getOldestVideoEventsToArchive(days = 30, ringAccountId, megaAccountEmail) {
     const accountId = validateRingAccountId(ringAccountId);
     const accountEmail = normalizeEmail(megaAccountEmail);

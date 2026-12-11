@@ -109,7 +109,7 @@ test('declares allowed tools and delegates reads as the authenticated caller wit
   assert.deepEqual(calls[0], { path: '/push/categories', account: 'alice@example.com', cookie: 'a_eye_session=alice', authorization: undefined });
   const declarations = modelRequests[0].tools[0].functionDeclarations.map(x => x.name);
   for (const excluded of ['get_slack_secrets', 'get_storage_secrets', 'update_slack_settings', 'update_storage_settings',
-    'add_push_subscription', 'remove_push_subscription', 'start_live_view', 'chat_about_events', 'search_event_history']) {
+    'add_push_subscription', 'remove_push_subscription', 'start_live_view', 'chat_about_events', 'search_event_history', 'delete_events']) {
     assert.ok(!declarations.includes(excluded));
   }
   assert.ok(declarations.includes('set_slack_channel'));
