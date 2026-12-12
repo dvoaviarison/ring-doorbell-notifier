@@ -46,6 +46,11 @@ app.get('/events/search', (req, res) => {
 });
 app.get('/events', (req, res) => res.json([{ id: '0123456789abcdef01234567', description: 'delivery',
   megaLink: 'https://secret.example/mega#secret', thumbnailLink: 'https://secret.example/image', password: 'bad' }]));
+app.delete('/events', (req, res) => {
+  calls.push({ path: req.path, account: req.accountEmail, body: req.body });
+  if (failAction || !req.ringOwner) return res.status(500).json({ failedIds: req.body.ids });
+  return res.json({ deletedIds: req.body.ids.slice(0, 1), failedIds: [], notFoundIds: req.body.ids.slice(1) });
+});
 app.get('/cameras', (req, res) => {
   calls.push({ path: req.path, account: req.accountEmail });
   res.json(['Front', 'Back', 'Garage', 'Side', 'Driveway', 'Porch']);
@@ -109,12 +114,48 @@ test('declares allowed tools and delegates reads as the authenticated caller wit
   assert.deepEqual(calls[0], { path: '/push/categories', account: 'alice@example.com', cookie: 'a_eye_session=alice', authorization: undefined });
   const declarations = modelRequests[0].tools[0].functionDeclarations.map(x => x.name);
   for (const excluded of ['get_slack_secrets', 'get_storage_secrets', 'update_slack_settings', 'update_storage_settings',
-    'add_push_subscription', 'remove_push_subscription', 'start_live_view', 'chat_about_events', 'search_event_history', 'delete_events']) {
+    'add_push_subscription', 'remove_push_subscription', 'start_live_view', 'chat_about_events', 'search_event_history']) {
     assert.ok(!declarations.includes(excluded));
   }
   assert.ok(declarations.includes('set_slack_channel'));
+  assert.ok(declarations.includes('delete_events'));
   const sent = JSON.stringify(modelRequests);
   assert.ok(!sent.includes('private-secret') && !sent.includes('secret.example') && !sent.includes('a_eye_session'));
+});
+
+test('event deletion requires explicit single-use confirmation and reports results', async () => {
+  const ids = ['0123456789abcdef01234567', 'aaaaaaaaaaaaaaaaaaaaaaaa'];
+  reset(functionCall('delete_events', { ids }));
+  const proposal = await chat();
+  assert.equal(proposal.status, 200);
+  assert.match(proposal.body.answer, /permanent deletion.*recordings and thumbnails/i);
+  assert.deepEqual(proposal.body.confirmation.arguments, { ids });
+  assert.equal(proposal.body.confirmation.action, 'delete_events');
+  assert.deepEqual(calls, []);
+  const id = proposal.body.confirmation.id;
+  assert.equal((await post('/confirm', { id, decision: 'allow' }, { cookie: 'bob' })).status, 410);
+  const confirmed = await post('/confirm', { id, decision: 'allow' });
+  assert.equal(confirmed.status, 200);
+  assert.match(confirmed.body.answer, /Deleted 1 event.*1 event.*not found/);
+  assert.deepEqual(calls, [{ path: '/events', account: 'alice@example.com', body: { ids } }]);
+  assert.equal((await post('/confirm', { id, decision: 'allow' })).status, 410);
+  assert.equal(calls.length, 1);
+});
+
+test('denied or failed event deletion does not claim success', async () => {
+  const ids = ['0123456789abcdef01234567'];
+  reset(functionCall('delete_events', { ids }));
+  let id = (await chat()).body.confirmation.id;
+  assert.match((await post('/confirm', { id, decision: 'deny' })).body.answer, /denied/i);
+  assert.deepEqual(calls, []);
+  reset(functionCall('delete_events', { ids }));
+  id = (await chat()).body.confirmation.id;
+  failAction = true;
+  const failed = await post('/confirm', { id, decision: 'allow' });
+  assert.equal(failed.status, 502);
+  assert.match(failed.body.error, /Some events may have been deleted/);
+  assert.equal((await post('/confirm', { id, decision: 'allow' })).status, 410);
+  assert.equal(calls.length, 1);
 });
 
 test('lists cameras and returns a batch of battery statuses to Gemini', async () => {

@@ -8,7 +8,7 @@ import { sanitizeText } from './safety.mjs';
 const excluded = new Set([
   'get_slack_secrets', 'get_storage_secrets', 'update_slack_settings',
   'update_storage_settings', 'add_push_subscription', 'remove_push_subscription',
-  'start_live_view', 'chat_about_events', 'search_event_history', 'delete_events'
+  'start_live_view', 'chat_about_events', 'search_event_history'
 ]);
 const readOnly = new Set([
   'ring_status', 'list_cameras', 'list_events', 'event_thumbnail', 'event_video',
