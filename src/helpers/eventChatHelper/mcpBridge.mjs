@@ -37,7 +37,7 @@ function safeEvent(event) {
   for (const key of ['id', 'timestamp', 'description', 'category', 'cameraName']) {
     if (typeof event[key] === 'string') result[key] = sanitizeText(event[key]);
   }
-  for (const key of ['hasRecording', 'archived']) {
+  for (const key of ['hasRecording', 'archived', 'isDoorbellPress']) {
     if (typeof event[key] === 'boolean') result[key] = event[key];
   }
   return result;

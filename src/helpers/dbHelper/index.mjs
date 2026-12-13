@@ -362,7 +362,7 @@ async function uploadVideoThumbnail(videoFileName, megaCredentials) {
     }
 }
 
-export async function storeVideoEvent(description, megaLink, timestamp = new Date(), videoFileName, cameraName, category = null, ringAccountId, ringEventId, megaCredentials) {
+export async function storeVideoEvent(description, megaLink, timestamp = new Date(), videoFileName, cameraName, category = null, ringAccountId, ringEventId, megaCredentials, isDoorbellPress = false) {
     const id = validateRingAccountId(ringAccountId);
     const thumbnailLink = await uploadVideoThumbnail(videoFileName, megaCredentials);
     try {
@@ -374,6 +374,7 @@ export async function storeVideoEvent(description, megaLink, timestamp = new Dat
             description: removeSlackChannelPrefix(description),
             category,
             megaLink,
+            ...(isDoorbellPress ? { isDoorbellPress: true } : {}),
             ...(typeof cameraName === 'string' && cameraName ? { cameraName } : {}),
             ...(typeof thumbnailLink === 'string' && thumbnailLink ? { thumbnailLink } : {}),
             ...(typeof megaCredentials?.email === 'string' && megaCredentials.email ? { megaAccountEmail: megaCredentials.email } : {}),
@@ -410,7 +411,7 @@ export async function getVideoEventsForDay(start, end, ringAccountId) {
         const collection = db.collection(eventsCollectionName);
         const events = await collection.find(
             { ringAccountId: id, timestamp: { $gte: start, $lt: end } },
-            { projection: { _id: 1, timestamp: 1, description: 1, category: 1, megaLink: 1, thumbnailLink: 1, cameraName: 1, archived: 1 } }
+            { projection: { _id: 1, timestamp: 1, description: 1, category: 1, megaLink: 1, thumbnailLink: 1, cameraName: 1, archived: 1, isDoorbellPress: 1 } }
         )
             .sort({ timestamp: -1 })
             .toArray();
@@ -433,7 +434,7 @@ export async function getVideoEventsForChat(ringAccountId, start, end) {
             { ringAccountId: id, ...(start || end ? { timestamp: {
                 ...(start ? { $gte: start } : {}), ...(end ? { $lt: end } : {})
             } } : {}) },
-            { projection: { _id: 1, timestamp: 1, description: 1, category: 1, cameraName: 1, megaLink: 1, archived: 1 } }
+            { projection: { _id: 1, timestamp: 1, description: 1, category: 1, cameraName: 1, megaLink: 1, archived: 1, isDoorbellPress: 1 } }
         ).sort({ timestamp: -1 }).limit(501).toArray();
         return events.map(({ _id, megaLink, archived, ...event }) => ({
             ...event,

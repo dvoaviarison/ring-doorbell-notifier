@@ -13,10 +13,10 @@ import { getMegaCredentials, getSlackSettings, storeVideoEvent } from '../helper
 import { archiveOldEventsIfStorageFull } from '../helpers/uploadHelper/storageCleanup.mjs';
 import { notifyPushSubscribers } from '../helpers/notificationHelper/push.mjs';
 import { publishDoorbellPress } from '../helpers/mcpHelper/doorbellPresses.mjs';
+import { isDoorbellNotification, ringNotificationEventKey } from '../helpers/ringHelper/notification.mjs';
 
 const { env } = process;
 const recordingDurationSec = 10;
-const doorbellNotificationCategory = 'com.ring.pn.live-event.ding';
 
 export async function handleRingNotification(camera, notif, emails, ringAccountId, configuredMegaCredentials) {
     const recipients = Array.isArray(emails) ? emails : [emails];
@@ -25,7 +25,7 @@ export async function handleRingNotification(camera, notif, emails, ringAccountI
     }
     const accountEmails = [...new Set(recipients.map(email => email.trim().toLowerCase()))];
     const accountEmail = accountEmails[0];
-    const isDoorbellPress = notif.android_config?.category === doorbellNotificationCategory;
+    const isDoorbellPress = isDoorbellNotification(notif);
     if (isDoorbellPress) {
         const dingId = notif.data?.event?.ding?.id;
         const callEvent = {
@@ -107,8 +107,8 @@ export async function handleRingNotification(camera, notif, emails, ringAccountI
             try {
                 const { description, category } = await normalizedEventPromise;
                 const dingId = notif.data?.event?.ding?.id;
-                const ringEventId = typeof dingId === 'string' || typeof dingId === 'number' ? String(dingId) : undefined;
-                const savedEvent = await storeVideoEvent(description, megaLink, timestamp, videoFileName, camera.name, category, ringAccountId, ringEventId, megaCredentials);
+                const ringEventId = typeof dingId === 'string' || typeof dingId === 'number' ? ringNotificationEventKey(notif, dingId) : undefined;
+                const savedEvent = await storeVideoEvent(description, megaLink, timestamp, videoFileName, camera.name, category, ringAccountId, ringEventId, megaCredentials, ...(isDoorbellPress ? [true] : []));
                 eventSaved = true;
                 logger.info('Mega upload event saved to MongoDB');
                 if (!isDoorbellPress) {

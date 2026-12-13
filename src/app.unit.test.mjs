@@ -69,7 +69,7 @@ test('one owner camera listener routes a Ring notification to accepted members',
   expect(handleRingNotification.mock.calls[0][2]).toHaveLength(2);
 });
 
-test('processes a claimed event once, including concurrent deliveries and different categories', async () => {
+test('processes motion and doorbell presses separately, while deduplicating each kind', async () => {
   let callback;
   const camera = { onNewNotification: { subscribe: handler => {
     callback = handler;
@@ -89,10 +89,12 @@ test('processes a claimed event once, including concurrent deliveries and differ
 
   await Promise.all([callback(notification('event-1')), callback(notification('event-1'))]);
   await callback(notification('event-1', 'com.ring.pn.live-event.ding'));
+  await callback(notification('event-1', 'com.ring.pn.live-event.ding'));
   await callback(notification('event-2'));
   await callback(notification(undefined));
-  expect(handleRingNotification).toHaveBeenCalledTimes(2);
-  expect(claimRingNotification).toHaveBeenCalledTimes(4);
+  expect(handleRingNotification).toHaveBeenCalledTimes(3);
+  expect(claimRingNotification).toHaveBeenCalledTimes(5);
+  expect(claimRingNotification).toHaveBeenCalledWith('123', JSON.stringify(['doorbell-press', 'event-1']));
   cleanup();
 });
 

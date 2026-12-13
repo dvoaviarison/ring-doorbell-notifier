@@ -524,5 +524,10 @@ describe('handleRingNotification', () => {
         finishUpload('https://mega.example/video');
         await new Promise(setImmediate);
         expect(notifyPushSubscribers).toHaveBeenCalledTimes(1);
+        expect(storeVideoEvent).toHaveBeenCalledWith(
+            'Someone pressed the doorbell', 'https://mega.example/video', expect.any(Date),
+            videoFileName, 'Front door', null, '123',
+            JSON.stringify(['doorbell-press', 'ring-doorbell-event']), megaCredentials, true
+        );
     });
 });

@@ -285,7 +285,7 @@ test('sanitizes event and media responses and uses MCP event search for recordin
   assert.ok(!content.includes(Buffer.from('raw-picture').toString('base64')));
   assert.match(content, /Media is unavailable/);
   eventResponse = { events: [{ id: '0123456789abcdef01234567', timestamp: '2026-11-06T12:00:00.000Z',
-    description: 'A package', cameraName: 'Front', hasRecording: true, megaLink: 'https://secret.example/key',
+    description: 'A package', cameraName: 'Front', hasRecording: true, isDoorbellPress: true, megaLink: 'https://secret.example/key',
     thumbnailLink: 'https://secret.example/img' }], truncated: true };
   reset(functionCall('get_event_history', { start: '2026-11-06T00:00:00' }), answer(JSON.stringify({
     answer: 'A package arrived.', matchedEventIds: ['0123456789abcdef01234567']
@@ -294,6 +294,7 @@ test('sanitizes event and media responses and uses MCP event search for recordin
   assert.equal(result.status, 200);
   assert.equal(result.body.truncated, true);
   assert.equal(result.body.recordings[0].eventId, '0123456789abcdef01234567');
+  assert.match(JSON.stringify(modelRequests), /"isDoorbellPress":true/);
   assert.deepEqual(calls[0].query, { start: '2026-11-06T00:00:00.000Z' });
   assert.ok(!JSON.stringify(modelRequests).includes('secret.example'));
 });

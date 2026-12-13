@@ -269,7 +269,8 @@ describe('Ring refresh token persistence', () => {
             description: 'Motion detected',
             category: 'person',
             cameraName: 'Front door',
-            thumbnailLink: 'https://mega.example/thumbnail'
+            thumbnailLink: 'https://mega.example/thumbnail',
+            isDoorbellPress: true
         }];
         const start = new Date('2026-11-06T00:00:00.000Z');
         const end = new Date('2026-11-07T00:00:00.000Z');
@@ -281,13 +282,14 @@ describe('Ring refresh token persistence', () => {
                 description: 'Motion detected',
                 category: 'person',
                 cameraName: 'Front door',
-                thumbnailLink: 'https://mega.example/thumbnail'
+                thumbnailLink: 'https://mega.example/thumbnail',
+                isDoorbellPress: true
             }
         ]);
 
         expect(client.find).toHaveBeenCalledWith(
             { ringAccountId: '123', timestamp: { $gte: start, $lt: end } },
-            { projection: { _id: 1, timestamp: 1, description: 1, category: 1, megaLink: 1, thumbnailLink: 1, cameraName: 1, archived: 1 } }
+            { projection: { _id: 1, timestamp: 1, description: 1, category: 1, megaLink: 1, thumbnailLink: 1, cameraName: 1, archived: 1, isDoorbellPress: 1 } }
         );
         expect(eventCursor.sort).toHaveBeenCalledWith({ timestamp: -1 });
         expect(client.close).not.toHaveBeenCalled();
@@ -344,7 +346,7 @@ describe('Ring refresh token persistence', () => {
         ]);
         expect(client.find).toHaveBeenCalledWith(
             { ringAccountId: '456', timestamp: { $gte: start, $lt: end } },
-            { projection: { _id: 1, timestamp: 1, description: 1, category: 1, cameraName: 1, megaLink: 1, archived: 1 } }
+            { projection: { _id: 1, timestamp: 1, description: 1, category: 1, cameraName: 1, megaLink: 1, archived: 1, isDoorbellPress: 1 } }
         );
         expect(eventCursor.limit).toHaveBeenCalledWith(501);
         await getVideoEventsForChat('456', start);
@@ -366,6 +368,15 @@ describe('Ring refresh token persistence', () => {
             { upsert: true }
         );
         expect(client.insertOne).not.toHaveBeenCalled();
+    });
+
+    it('persists doorbell presses independently of their AI category', async () => {
+        await storeVideoEvent('Visitor', 'https://mega.example/video', new Date(), undefined, 'Front', 'person', '123', 'ding-1', undefined, true);
+        expect(client.updateOne).toHaveBeenCalledWith(
+            { _id: expect.anything() },
+            { $setOnInsert: expect.objectContaining({ category: 'person', isDoorbellPress: true }) },
+            { upsert: true }
+        );
     });
 
     it('returns the original timestamp when a Ring event already exists', async () => {

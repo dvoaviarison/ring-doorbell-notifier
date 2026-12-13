@@ -4,6 +4,7 @@ import { handleRingNotification } from "./ringNotificationHandler/index.mjs";
 import { stopProcessInMs } from "./helpers/processHelper/index.mjs";
 import { logger } from "./helpers/logHelper/index.mjs";
 import { claimRingNotification } from './helpers/dbHelper/index.mjs';
+import { ringNotificationEventKey } from './helpers/ringHelper/notification.mjs';
 
 const { env } = process;
 let autoStopScheduled = false;
@@ -35,7 +36,7 @@ export async function run(ringApi, ringAccountId, getRecipients) {
                 try {
                     const recipients = await getRecipients();
                     if (recipients.length) {
-                        if (!await claimRingNotification(ringAccountId, String(id))) {
+                        if (!await claimRingNotification(ringAccountId, ringNotificationEventKey(notif, id))) {
                             logger.info('Ignoring duplicate Ring event notification.');
                             return;
                         }

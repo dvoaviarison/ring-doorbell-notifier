@@ -69,6 +69,7 @@ function post(body) {
 test('uses the verified owner and the dedicated model, not an account supplied by the caller', async () => {
   const start = '2026-11-06T04:00:00.000Z';
   const end = '2026-11-07T04:00:00.000Z';
+  getEvents.mockResolvedValue([{ id: eventId, timestamp, description: 'A package arrived', cameraName: 'Front', hasRecording: true, isDoorbellPress: true }]);
   const response = await post({ question: 'What arrived?', ringAccountId: 'other', start, end });
   expect(response.status).toBe(200);
   expect(response.headers.get('cache-control')).toBe('no-store');
@@ -82,7 +83,7 @@ test('uses the verified owner and the dedicated model, not an account supplied b
   expect(followup.contents[1]).toEqual(eventRequest().response.candidates[0].content);
   expect(followup.contents[2].parts[0].functionResponse).toMatchObject({
     name: 'get_event_history',
-    response: { events: [{ id: eventId, timestamp: 'Nov 6, 2026, 07:00:00 GMT-5', description: 'A package arrived', cameraName: 'Front', hasRecording: true }], truncated: false, timeZone: 'America/New_York' }
+    response: { events: [{ id: eventId, timestamp: 'Nov 6, 2026, 07:00:00 GMT-5', description: 'A package arrived', cameraName: 'Front', hasRecording: true, isDoorbellPress: true }], truncated: false, timeZone: 'America/New_York' }
   });
   expect(followup.toolConfig.functionCallingConfig.mode).toBe('NONE');
 });
