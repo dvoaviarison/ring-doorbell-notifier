@@ -1,5 +1,9 @@
 import { File } from 'megajs';
-import { getOldestVideoEventsToArchive, markVideoEventsArchived } from '../dbHelper/index.mjs';
+import {
+    getOldestVideoEventsToArchive,
+    markVideoEventsArchived,
+    saveMegaAccountUsage
+} from '../dbHelper/index.mjs';
 import { logger } from '../logHelper/index.mjs';
 import { openMegaStorage } from './index.mjs';
 import { recordMegaAccountUsage } from './usageCache.mjs';
@@ -30,17 +34,28 @@ export async function archiveOldEventsIfStorageFull(ownerEmail, ringAccountId, c
         if (!accounts.length) return 0;
         let spaceUsed = 0;
         let spaceTotal = 0;
+        const accountUsage = [];
         for (const account of accounts) {
             try {
                 const storage = await openMegaStorage(account);
                 storages.set(account.email.toLowerCase(), storage);
                 const info = await storage.getAccountInfo();
                 if (!(info.spaceTotal > 0) || !Number.isFinite(info.spaceUsed) || info.spaceUsed < 0) continue;
-                recordMegaAccountUsage(account, info);
+                const checkedAt = new Date();
+                const usage = { spaceUsed: info.spaceUsed, spaceTotal: info.spaceTotal, checkedAt };
+                recordMegaAccountUsage(account, usage);
+                accountUsage.push({ email: account.email, ...usage });
                 spaceUsed += info.spaceUsed;
                 spaceTotal += info.spaceTotal;
             } catch (error) {
                 logger.error(`Could not check MEGA storage usage for ${account.email}:`, error);
+            }
+        }
+        if (accountUsage.length) {
+            try {
+                await saveMegaAccountUsage(ownerEmail, accountUsage);
+            } catch (error) {
+                logger.error('Could not save MEGA storage usage:', error);
             }
         }
         if (!(spaceTotal > 0) || spaceUsed / spaceTotal < usageThreshold) return 0;

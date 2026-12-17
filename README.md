@@ -10,7 +10,7 @@ Simple, Gemini AI-powered ([Gemini](https://ai.google.dev/gemini-api/docs/models
 
 ## Database diagram
 
-The app stores data in MongoDB collections for account configuration, administrators, Ring ownership, video events, and browser push subscriptions. `pushCategories` and `megaSettings` are account-scoped records in the `configuration` collection, not separate collections. Up to 20 MEGA accounts are stored in the Ring owner's `megaSettings` record; legacy single-account `email` and `password` fields are read for migration and removed on save. Each video event records the MEGA account email used for its files. `GoogleIdentity` is a logical account reference rather than a collection; ownership participants and push subscription data are stored within their respective documents.
+The app stores data in MongoDB collections for account configuration, administrators, Ring ownership, video events, and browser push subscriptions. `pushCategories` and `megaSettings` are account-scoped records in the `configuration` collection, not separate collections. Up to 20 MEGA accounts are stored in the Ring owner's `megaSettings` record; legacy single-account `email` and `password` fields are read for migration and removed on save. The same record stores `accountUsage` snapshots (`email`, `spaceUsed`, `spaceTotal`, and `checkedAt`) written after notifications are delivered. Each video event records the MEGA account email used for its files. `GoogleIdentity` is a logical account reference rather than a collection; ownership participants and push subscription data are stored within their respective documents.
 
 <!-- mermaid-checked: every attribute is `<type> <name> [<key>] ["<description>"]` with at most one of PK/FK/UK, no \n in descriptions, no {} in descriptions, every relationship label is double-quoted -->
 ```mermaid
@@ -32,6 +32,7 @@ erDiagram
         string channelId
         string signingSecret
         array accounts "MEGA accounts with email and password when type is megaSettings"
+        array accountUsage "MEGA usage snapshots with email, used, total, and checkedAt when type is megaSettings"
     }
     RingOwnership {
         string id PK
@@ -67,7 +68,7 @@ erDiagram
   - Callie's optional voice uses ElevenLabs. Set `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID`; `ELEVENLABS_MODEL_ID` defaults to `eleven_turbo_v2_5`. The API key remains server-side, and the chat UI provides a Listen/Stop control for assistant replies.
 - Run `npm install`, then `npm start`. The backend listens on `APP_SERVER_PORT` (default `3600`).
 - Docker Compose publishes the backend on host loopback only. Use a trusted HTTPS reverse proxy for access from other devices.
-- Sign in through A-Eye and configure one or more MEGA accounts under **Settings → Storage** before storing video uploads. Uploads use the configured account with the most cached free space, falling back to the next account if an upload fails. The free-space cache is refreshed by the background cleanup check rather than probing every MEGA account before each upload, so multi-account selection does not add latency to notifications. Storage usage is reported as the combined total, and cleanup archives events across all configured accounts when their combined usage reaches 90%.
+- Sign in through A-Eye and configure one or more MEGA accounts under **Settings → Storage** before storing video uploads. Uploads use the configured account with the most cached free space, falling back to the next account if an upload fails. The free-space cache is refreshed asynchronously after notifications by the background cleanup check and saved in MongoDB with a `checkedAt` timestamp, so the selection survives restarts without probing every MEGA account before each upload or adding latency to notifications. Storage usage is reported as the combined total, and cleanup archives events across all configured accounts when their combined usage reaches 90%.
 - A-Eye administrators are separate from Google Cloud IAM. The bootstrap admin defaults to `daniel.voaviarison@gmail.com`; set `A_EYE_ADMIN_EMAILS` to a comma-separated list to override it. Admins can add verified Google account emails through the Admin tab; these grants persist in MongoDB's `administrators` collection. Added users see the tab after signing in or refreshing. Admins can view all Ring tenants and invitees and add other admins. The app's capture endpoint requires an admin Google session, except for valid account-bound Slack commands.
 - Each incoming request and its completion are logged with a request ID, method, route template, status, and duration. Failed responses and interrupted requests are logged as errors; query strings, bodies, and route parameter values are not logged.
 - Ring notifications are claimed by account and event ID in MongoDB before processing, so repeated deliveries and restarts do not trigger the same event again. A doorbell press is processed separately from motion even if Ring uses the same event ID, and its recording retains a doorbell-press flag alongside its AI category. A failure after a claim is logged but not automatically retried.

@@ -43,6 +43,7 @@ import { createVideoThumbnail } from '../videoHelper/thumbnail.mjs';
 import { uploadFileToMega } from '../uploadHelper/index.mjs';
 import { trackPendingUpload } from '../fileHelper/pendingUpload.mjs';
 import { purgeLocalFiles } from '../fileHelper/index.mjs';
+import { orderMegaAccounts, recordMegaAccountUpload, resetMegaAccountUsageCache } from '../uploadHelper/usageCache.mjs';
 import {
     getVideoEventsForDay,
     getVideoEventsForChat,
@@ -66,6 +67,7 @@ import {
     getMegaCredentials,
     getMegaSettingsStatus,
     updateMegaSettings,
+    saveMegaAccountUsage,
     getSlackSigningCandidates,
     listRingAccounts
 } from './index.mjs';
@@ -595,6 +597,48 @@ describe('Ring refresh token persistence', () => {
             hasCredentials: true,
             accountCount: 2
         });
+    });
+
+    it('saves timestamped MEGA usage snapshots against the megaSettings record', async () => {
+        const checkedAt = new Date('2026-11-06T12:00:00.000Z');
+
+        await saveMegaAccountUsage('Person@Example.com', [
+            { email: ' Owner@Example.com ', spaceUsed: 100, spaceTotal: 1000, checkedAt },
+            { email: 'owner@example.com', spaceUsed: 200, spaceTotal: 1000, checkedAt },
+            { email: 'invalid@example.com', spaceUsed: 10, spaceTotal: 0, checkedAt },
+            { email: 'missing-time@example.com', spaceUsed: 10, spaceTotal: 100 }
+        ]);
+
+        expect(client.updateOne).toHaveBeenCalledWith(
+            { key: 'account:person@example.com:megaSettings', accountEmail: 'person@example.com' },
+            { $set: { accountUsage: [
+                { email: 'owner@example.com', spaceUsed: 100, spaceTotal: 1000, checkedAt }
+            ] } }
+        );
+    });
+
+    it('uses persisted usage to choose the next MEGA account and keeps newer upload estimates', async () => {
+        resetMegaAccountUsageCache();
+        const checkedAt = new Date('2026-11-06T12:00:00.000Z');
+        const settings = {
+            accounts: [
+                { email: 'owner@example.com', password: 'owner-password' },
+                { email: 'second@example.com', password: 'second-password' }
+            ],
+            accountUsage: [
+                { email: 'owner@example.com', spaceUsed: 100, spaceTotal: 1000, checkedAt },
+                { email: 'second@example.com', spaceUsed: 150, spaceTotal: 1000, checkedAt },
+                { email: 'removed@example.com', spaceUsed: 1, spaceTotal: 2000, checkedAt }
+            ]
+        };
+        client.findOne.mockResolvedValue(settings);
+
+        const accounts = await getMegaAccounts('Person@Example.com');
+        expect(orderMegaAccounts(accounts)[0].email).toBe('owner@example.com');
+
+        recordMegaAccountUpload(accounts[0], 800);
+        const reloaded = await getMegaAccounts('Person@Example.com');
+        expect(orderMegaAccounts(reloaded)[0].email).toBe('second@example.com');
     });
 
     it('requires complete account MEGA settings and saves them under the account key', async () => {

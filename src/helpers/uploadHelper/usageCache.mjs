@@ -5,6 +5,13 @@ function accountKey(account) {
     return typeof account?.email === 'string' ? account.email.trim().toLowerCase() : '';
 }
 
+function normalizeCheckedAt(value) {
+    const time = value instanceof Date ? value.getTime() :
+        typeof value === 'number' ? value :
+        typeof value === 'string' ? Date.parse(value) : NaN;
+    return Number.isFinite(time) ? time : Date.now();
+}
+
 export function normalizeMegaAccounts(credentials) {
     const accounts = Array.isArray(credentials) ? credentials : [credentials];
     const seen = new Set();
@@ -30,8 +37,19 @@ export function recordMegaAccountUsage(account, info) {
         spaceUsed,
         spaceTotal,
         free: Math.max(0, spaceTotal - spaceUsed),
+        checkedAt: normalizeCheckedAt(info?.checkedAt),
         updatedAt: Date.now()
     });
+}
+
+export function hydrateMegaAccountUsage(account, info) {
+    const key = accountKey(account);
+    if (!key) return;
+    const checkedAt = normalizeCheckedAt(info?.checkedAt);
+    const existing = accountUsage.get(key);
+    if (existing?.spaceTotal > 0 && Number.isFinite(existing.checkedAt) &&
+        checkedAt <= existing.checkedAt) return;
+    recordMegaAccountUsage(account, { ...info, checkedAt });
 }
 
 export function recordMegaAccountUpload(account, bytes) {
@@ -44,6 +62,7 @@ export function recordMegaAccountUpload(account, bytes) {
         spaceUsed,
         spaceTotal: entry.spaceTotal,
         free: Math.max(0, entry.spaceTotal - spaceUsed),
+        checkedAt: entry.checkedAt,
         updatedAt: Date.now()
     });
 }

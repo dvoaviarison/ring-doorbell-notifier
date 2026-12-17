@@ -8,6 +8,7 @@ import { eventCategories, eventCategoryList } from '../eventCategories/index.mjs
 import { removeSlackChannelPrefix } from '../messageHelper/index.mjs';
 import { trackPendingUpload } from '../fileHelper/pendingUpload.mjs';
 import { uploadFileToMega } from '../uploadHelper/index.mjs';
+import { hydrateMegaAccountUsage } from '../uploadHelper/usageCache.mjs';
 import { createVideoThumbnail } from '../videoHelper/thumbnail.mjs';
 
 const { env } = process;
@@ -230,11 +231,41 @@ function readMegaAccounts(settings) {
     return accounts;
 }
 
+function normalizeMegaAccountUsage(entries, allowedEmails) {
+    const seen = new Set();
+    const usage = [];
+    for (const entry of Array.isArray(entries) ? entries : []) {
+        if (!entry || typeof entry !== 'object' || typeof entry.email !== 'string') continue;
+        const email = entry.email.trim().toLowerCase();
+        if (!email || seen.has(email) || (allowedEmails && !allowedEmails.has(email))) continue;
+        const spaceUsed = Number(entry.spaceUsed);
+        const spaceTotal = Number(entry.spaceTotal);
+        const checkedAt = entry.checkedAt instanceof Date ? entry.checkedAt :
+            typeof entry.checkedAt === 'number' || typeof entry.checkedAt === 'string'
+                ? new Date(entry.checkedAt)
+                : new Date(NaN);
+        if (!Number.isFinite(spaceUsed) || spaceUsed < 0 ||
+            !Number.isFinite(spaceTotal) || spaceTotal <= 0 ||
+            !Number.isFinite(checkedAt.getTime())) continue;
+        seen.add(email);
+        usage.push({ email, spaceUsed, spaceTotal, checkedAt });
+    }
+    return usage;
+}
+
+function readMegaAccountUsage(settings, accounts) {
+    return normalizeMegaAccountUsage(settings?.accountUsage, new Set(accounts.map(account => account.email)));
+}
+
 export async function getMegaAccounts(email) {
     const accountEmail = normalizeEmail(email);
     try {
         const settings = await getAccountConfig(accountEmail, 'megaSettings');
-        return readMegaAccounts(settings);
+        const accounts = readMegaAccounts(settings);
+        for (const usage of readMegaAccountUsage(settings, accounts)) {
+            hydrateMegaAccountUsage(usage, usage);
+        }
+        return accounts;
     } catch (error) {
         logger.error('Error connecting to MongoDB or fetching account MEGA settings.');
         throw error;
@@ -252,6 +283,24 @@ export async function getMegaCredentials(email) {
 export async function getMegaSettingsStatus(email) {
     const accounts = await getMegaAccounts(email);
     return { hasCredentials: accounts.length > 0, accountCount: accounts.length };
+}
+
+export async function saveMegaAccountUsage(email, usage) {
+    const accountEmail = normalizeEmail(email);
+    const accountUsage = normalizeMegaAccountUsage(usage);
+    if (!accountUsage.length) return [];
+    try {
+        await client.connect();
+        const key = accountConfigKey(accountEmail, 'megaSettings');
+        await client.db(dbName).collection(configCollectionName).updateOne(
+            { key, accountEmail },
+            { $set: { accountUsage } }
+        );
+        return accountUsage;
+    } catch (error) {
+        logger.error('Error connecting to MongoDB or saving account MEGA storage usage.');
+        throw error;
+    }
 }
 
 export async function updateMegaSettings(email, patch = {}) {

@@ -1,12 +1,13 @@
 jest.mock('megajs', () => ({ File: { fromURL: jest.fn(link => ({ nodeId: link.split('/').pop().split('#')[0] })) } }));
 jest.mock('../dbHelper/index.mjs', () => ({
     getOldestVideoEventsToArchive: jest.fn(),
-    markVideoEventsArchived: jest.fn()
+    markVideoEventsArchived: jest.fn(),
+    saveMegaAccountUsage: jest.fn()
 }));
 jest.mock('./index.mjs', () => ({ openMegaStorage: jest.fn() }));
 jest.mock('../logHelper/index.mjs', () => ({ logger: { info: jest.fn(), error: jest.fn() } }));
 
-import { getOldestVideoEventsToArchive, markVideoEventsArchived } from '../dbHelper/index.mjs';
+import { getOldestVideoEventsToArchive, markVideoEventsArchived, saveMegaAccountUsage } from '../dbHelper/index.mjs';
 import { openMegaStorage } from './index.mjs';
 import { archiveOldEventsIfStorageFull } from './storageCleanup.mjs';
 import { orderMegaAccounts, recordMegaAccountUsage, resetMegaAccountUsageCache } from './usageCache.mjs';
@@ -41,13 +42,40 @@ describe('archiveOldEventsIfStorageFull', () => {
         openMegaStorage.mockResolvedValue(storage);
     });
 
-    it('does nothing below 90% usage', async () => {
+    it('does nothing below 90% usage but saves the checked usage with a timestamp', async () => {
+        const checkedAt = new Date();
         storage.getAccountInfo.mockResolvedValue({ spaceUsed: 89, spaceTotal: 100 });
 
         await expect(archiveOldEventsIfStorageFull(ownerEmail, ringAccountId, credentials)).resolves.toBe(0);
 
         expect(getOldestVideoEventsToArchive).not.toHaveBeenCalled();
         expect(openMegaStorage).toHaveBeenCalledWith(credentials);
+        expect(saveMegaAccountUsage).toHaveBeenCalledWith(ownerEmail, [{
+            email: credentials.email,
+            spaceUsed: 89,
+            spaceTotal: 100,
+            checkedAt
+        }]);
+    });
+
+    it('persists each account usage snapshot for the next upload without delaying notifications', async () => {
+        const secondCredentials = { email: 'second@example.com', password: 'second-password' };
+        const secondStorage = {
+            close: jest.fn(),
+            getAccountInfo: jest.fn().mockResolvedValue({ spaceUsed: 20, spaceTotal: 200 }),
+            files: {}
+        };
+        openMegaStorage.mockImplementation(async account =>
+            account.email === secondCredentials.email ? secondStorage : storage);
+        storage.getAccountInfo.mockResolvedValue({ spaceUsed: 10, spaceTotal: 100 });
+        const checkedAt = new Date();
+
+        await archiveOldEventsIfStorageFull(ownerEmail, ringAccountId, [credentials, secondCredentials]);
+
+        expect(saveMegaAccountUsage).toHaveBeenCalledWith(ownerEmail, [
+            { email: credentials.email, spaceUsed: 10, spaceTotal: 100, checkedAt },
+            { email: secondCredentials.email, spaceUsed: 20, spaceTotal: 200, checkedAt }
+        ]);
     });
 
     it('deletes videos and thumbnails then archives the events at 90% usage', async () => {
