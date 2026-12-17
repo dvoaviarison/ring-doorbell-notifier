@@ -9,6 +9,7 @@ jest.mock('../logHelper/index.mjs', () => ({ logger: { info: jest.fn(), error: j
 import { getOldestVideoEventsToArchive, markVideoEventsArchived } from '../dbHelper/index.mjs';
 import { openMegaStorage } from './index.mjs';
 import { archiveOldEventsIfStorageFull } from './storageCleanup.mjs';
+import { orderMegaAccounts, recordMegaAccountUsage, resetMegaAccountUsageCache } from './usageCache.mjs';
 
 describe('archiveOldEventsIfStorageFull', () => {
     const ownerEmail = 'owner@example.com';
@@ -36,6 +37,7 @@ describe('archiveOldEventsIfStorageFull', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
+        resetMegaAccountUsageCache();
         openMegaStorage.mockResolvedValue(storage);
     });
 
@@ -126,6 +128,16 @@ describe('archiveOldEventsIfStorageFull', () => {
 
         expect(storage.close).toHaveBeenCalledTimes(1);
         expect(getOldestVideoEventsToArchive).not.toHaveBeenCalled();
+    });
+
+    it('refreshes the cached free space while checking usage', async () => {
+        const secondCredentials = { email: 'second@example.com', password: 'second-password' };
+        recordMegaAccountUsage(secondCredentials, { spaceUsed: 90, spaceTotal: 100 });
+        storage.getAccountInfo.mockResolvedValue({ spaceUsed: 10, spaceTotal: 100 });
+
+        await archiveOldEventsIfStorageFull(ownerEmail, ringAccountId, credentials);
+
+        expect(orderMegaAccounts([secondCredentials, credentials])[0]).toEqual(credentials);
     });
 
     it('skips checks made within ten minutes of the last one', async () => {

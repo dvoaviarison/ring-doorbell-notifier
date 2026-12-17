@@ -2,6 +2,7 @@ import { File } from 'megajs';
 import { getOldestVideoEventsToArchive, markVideoEventsArchived } from '../dbHelper/index.mjs';
 import { logger } from '../logHelper/index.mjs';
 import { openMegaStorage } from './index.mjs';
+import { recordMegaAccountUsage } from './usageCache.mjs';
 
 const usageThreshold = 0.9;
 const archiveWindowDays = 30;
@@ -35,6 +36,7 @@ export async function archiveOldEventsIfStorageFull(ownerEmail, ringAccountId, c
                 storages.set(account.email.toLowerCase(), storage);
                 const info = await storage.getAccountInfo();
                 if (!(info.spaceTotal > 0) || !Number.isFinite(info.spaceUsed) || info.spaceUsed < 0) continue;
+                recordMegaAccountUsage(account, info);
                 spaceUsed += info.spaceUsed;
                 spaceTotal += info.spaceTotal;
             } catch (error) {
