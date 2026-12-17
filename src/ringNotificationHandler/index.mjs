@@ -2,7 +2,7 @@ import "dotenv/config";
 import { createHash, randomUUID } from 'node:crypto';
 import { getFormattedDateTime } from '../helpers/dateHelper/index.mjs';
 import { sendSlackNotificationWithVideo } from '../helpers/notificationHelper/index.mjs';
-import { uploadFileToMega } from '../helpers/uploadHelper/index.mjs';
+import { uploadFileToMegaWithAccount } from '../helpers/uploadHelper/index.mjs';
 import { recordVideoFromCamera } from '../helpers/videoHelper/index.mjs';
 import { formatMessage, removeSlackChannelPrefix } from '../helpers/messageHelper/index.mjs';
 import { getAIPoweredVideoDescription } from '../helpers/aiHelper/index.mjs';
@@ -71,7 +71,7 @@ export async function handleRingNotification(camera, notif, emails, ringAccountI
     }
     logger.info('Video recorded. Uploading');
 
-    const megaUploadPromise = uploadFileToMega(videoFileName, megaCredentials);
+    const megaUploadPromise = uploadFileToMegaWithAccount(videoFileName, megaCredentials);
 
     const eventPromise = env.APP_ENABLE_AI === 'true'
         ? getAIPoweredVideoDescription(videoFileName, camera.name)
@@ -96,7 +96,7 @@ export async function handleRingNotification(camera, notif, emails, ringAccountI
 
     let eventSaved = false;
     const eventTask = megaUploadPromise
-        .then(async (megaLink) => {
+        .then(async ({ link: megaLink, account: megaAccount } = {}) => {
             const timestamp = new Date();
             logger.info('Video uploaded to Mega');
             if (typeof megaLink !== 'string' || !megaLink) {
@@ -108,7 +108,8 @@ export async function handleRingNotification(camera, notif, emails, ringAccountI
                 const { description, category } = await normalizedEventPromise;
                 const dingId = notif.data?.event?.ding?.id;
                 const ringEventId = typeof dingId === 'string' || typeof dingId === 'number' ? ringNotificationEventKey(notif, dingId) : undefined;
-                const savedEvent = await storeVideoEvent(description, megaLink, timestamp, videoFileName, camera.name, category, ringAccountId, ringEventId, megaCredentials, ...(isDoorbellPress ? [true] : []));
+                const storageAccount = megaAccount ?? (Array.isArray(megaCredentials) ? megaCredentials[0] : megaCredentials);
+                const savedEvent = await storeVideoEvent(description, megaLink, timestamp, videoFileName, camera.name, category, ringAccountId, ringEventId, storageAccount, ...(isDoorbellPress ? [true] : []));
                 eventSaved = true;
                 logger.info('Mega upload event saved to MongoDB');
                 if (!isDoorbellPress) {

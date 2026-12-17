@@ -960,9 +960,10 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["hasCredentials"],
+                  "required": ["hasCredentials", "accountCount"],
                   "properties": {
-                    "hasCredentials": { "type": "boolean" }
+                    "hasCredentials": { "type": "boolean" },
+                    "accountCount": { "type": "integer", "minimum": 0 }
                   }
                 }
               }
@@ -973,19 +974,34 @@
       },
       "put": {
         "tags": ["Settings"],
-        "summary": "Update the Ring owner's MEGA credentials",
-        "description": "Available only to the signed-in Ring owner. Both credentials are required.",
+        "summary": "Update the Ring owner's MEGA accounts",
+        "description": "Available only to the signed-in Ring owner. Send accounts to replace the configured list (up to 20 unique accounts; an empty list clears it), or legacy email and password for a single account.",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": ["email", "password"],
                 "properties": {
+                  "accounts": {
+                    "type": "array",
+                    "maxItems": 20,
+                    "items": {
+                      "type": "object",
+                      "required": ["email", "password"],
+                      "properties": {
+                        "email": { "type": "string", "format": "email" },
+                        "password": { "type": "string", "format": "password" }
+                      }
+                    }
+                  },
                   "email": { "type": "string", "format": "email" },
                   "password": { "type": "string", "format": "password" }
-                }
+                },
+                "anyOf": [
+                  { "required": ["accounts"] },
+                  { "required": ["email", "password"] }
+                ]
               }
             }
           }
@@ -1004,15 +1020,27 @@
         "description": "Available only to the signed-in Ring owner. Responses are not cached.",
         "responses": {
           "200": {
-            "description": "Used and total MEGA storage in bytes",
+            "description": "Aggregated used and total MEGA storage in bytes, plus per-account usage",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["spaceUsed", "spaceTotal"],
+                  "required": ["spaceUsed", "spaceTotal", "accounts"],
                   "properties": {
                     "spaceUsed": { "type": "number", "minimum": 0 },
-                    "spaceTotal": { "type": "number", "minimum": 0, "exclusiveMinimum": true }
+                    "spaceTotal": { "type": "number", "minimum": 0, "exclusiveMinimum": true },
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["email", "spaceUsed", "spaceTotal"],
+                        "properties": {
+                          "email": { "type": "string", "format": "email" },
+                          "spaceUsed": { "type": "number", "minimum": 0 },
+                          "spaceTotal": { "type": "number", "minimum": 0, "exclusiveMinimum": true }
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -1028,17 +1056,28 @@
     "/settings/mega/secrets": {
       "get": {
         "tags": ["Settings"],
-        "summary": "Get the signed-in Ring owner's saved MEGA credentials",
-        "description": "Available only to the signed-in Ring owner. Only saved owner credentials are returned. Responses are not cached.",
+        "summary": "Get the signed-in Ring owner's saved MEGA accounts",
+        "description": "Available only to the signed-in Ring owner. Returns the saved accounts, with email and password mirroring the first account for legacy clients. Responses are not cached.",
         "responses": {
           "200": {
-            "description": "Saved credentials, or empty strings when unset",
+            "description": "Saved accounts, or empty values when unset",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["email", "password"],
+                  "required": ["accounts", "email", "password"],
                   "properties": {
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": ["email", "password"],
+                        "properties": {
+                          "email": { "type": "string", "format": "email" },
+                          "password": { "type": "string", "format": "password" }
+                        }
+                      }
+                    },
                     "email": { "type": "string", "format": "email" },
                     "password": { "type": "string", "format": "password" }
                   }

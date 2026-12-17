@@ -204,15 +204,37 @@ export async function updateSlackSettings(email, patch = {}) {
     }
 }
 
-export async function getMegaSettings(email) {
+const maxMegaAccounts = 20;
+
+function normalizeMegaAccount(account) {
+    if (!account || typeof account !== 'object' || Array.isArray(account)) return null;
+    if (typeof account.email !== 'string' || typeof account.password !== 'string') return null;
+    const email = account.email.trim().toLowerCase();
+    if (!email || !account.password) return null;
+    return { email, password: account.password };
+}
+
+function readMegaAccounts(settings) {
+    if (!settings) return [];
+    const stored = Array.isArray(settings.accounts)
+        ? settings.accounts
+        : [{ email: settings.email, password: settings.password }];
+    const seen = new Set();
+    const accounts = [];
+    for (const account of stored) {
+        const normalized = normalizeMegaAccount(account);
+        if (!normalized || seen.has(normalized.email)) continue;
+        seen.add(normalized.email);
+        accounts.push(normalized);
+    }
+    return accounts;
+}
+
+export async function getMegaAccounts(email) {
     const accountEmail = normalizeEmail(email);
     try {
         const settings = await getAccountConfig(accountEmail, 'megaSettings');
-        if (!settings) return null;
-        return {
-            ...(typeof settings.email === 'string' ? { email: settings.email } : {}),
-            ...(typeof settings.password === 'string' ? { password: settings.password } : {})
-        };
+        return readMegaAccounts(settings);
     } catch (error) {
         logger.error('Error connecting to MongoDB or fetching account MEGA settings.');
         throw error;
@@ -220,17 +242,16 @@ export async function getMegaSettings(email) {
 }
 
 export async function getMegaCredentials(email) {
-    const settings = await getMegaSettings(email);
-    if (typeof settings?.email !== 'string' || !settings.email ||
-        typeof settings?.password !== 'string' || !settings.password) {
+    const accounts = await getMegaAccounts(email);
+    if (!accounts.length) {
         throw new Error('MEGA storage is not configured for this Ring owner. Set it up in Settings.');
     }
-    return settings;
+    return accounts;
 }
 
 export async function getMegaSettingsStatus(email) {
-    const settings = await getMegaSettings(email);
-    return { hasCredentials: Boolean(settings?.email && settings?.password) };
+    const accounts = await getMegaAccounts(email);
+    return { hasCredentials: accounts.length > 0, accountCount: accounts.length };
 }
 
 export async function updateMegaSettings(email, patch = {}) {
@@ -238,22 +259,45 @@ export async function updateMegaSettings(email, patch = {}) {
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
         throw new TypeError('MEGA settings patch must be an object.');
     }
-    const allowedFields = ['email', 'password'];
-    const update = Object.fromEntries(allowedFields
-        .filter((field) => Object.prototype.hasOwnProperty.call(patch, field) && patch[field] !== undefined)
-        .map((field) => [field, patch[field]]));
-    if (Object.values(update).some((value) => typeof value !== 'string')) {
-        throw new TypeError('MEGA settings values must be strings.');
-    }
-    if (!Object.keys(update).length) return getMegaSettings(accountEmail);
+    let accounts;
+    if (Object.prototype.hasOwnProperty.call(patch, 'accounts')) {
+        if (!Array.isArray(patch.accounts)) {
+            throw new TypeError('MEGA accounts must be a list.');
+        }
+        if (patch.accounts.length > maxMegaAccounts) {
+            throw new TypeError(`You can configure up to ${maxMegaAccounts} MEGA accounts.`);
+        }
+        const seen = new Set();
+        accounts = patch.accounts.map((account) => {
+            const normalized = normalizeMegaAccount(account);
+            if (!normalized) {
+                throw new TypeError('Both MEGA email and password are required for each MEGA account.');
+            }
+            if (seen.has(normalized.email)) {
+                throw new TypeError('Each MEGA account email must be unique.');
+            }
+            seen.add(normalized.email);
+            return normalized;
+        });
+    } else {
+        const allowedFields = ['email', 'password'];
+        const update = Object.fromEntries(allowedFields
+            .filter((field) => Object.prototype.hasOwnProperty.call(patch, field) && patch[field] !== undefined)
+            .map((field) => [field, patch[field]]));
+        if (Object.values(update).some((value) => typeof value !== 'string')) {
+            throw new TypeError('MEGA settings values must be strings.');
+        }
+        if (!Object.keys(update).length) return getMegaAccounts(accountEmail);
 
-    const existing = await getMegaSettings(accountEmail);
-    const credentials = {
-        email: update.email ?? existing?.email ?? '',
-        password: update.password ?? existing?.password ?? ''
-    };
-    if (!credentials.email || !credentials.password) {
-        throw new TypeError('Both MEGA email and password are required.');
+        const existing = (await getMegaAccounts(accountEmail))[0];
+        const credentials = {
+            email: update.email ?? existing?.email ?? '',
+            password: update.password ?? existing?.password ?? ''
+        };
+        if (!credentials.email.trim() || !credentials.password) {
+            throw new TypeError('Both MEGA email and password are required.');
+        }
+        accounts = [{ email: credentials.email.trim().toLowerCase(), password: credentials.password }];
     }
 
     try {
@@ -261,10 +305,13 @@ export async function updateMegaSettings(email, patch = {}) {
         const key = accountConfigKey(accountEmail, 'megaSettings');
         await client.db(dbName).collection(configCollectionName).updateOne(
             { key, accountEmail },
-            { $set: { ...credentials, accountEmail, key, type: 'megaSettings' } },
+            {
+                $set: { accounts, accountEmail, key, type: 'megaSettings' },
+                $unset: { email: '', password: '' }
+            },
             { upsert: true }
         );
-        return getMegaSettings(accountEmail);
+        return getMegaAccounts(accountEmail);
     } catch (error) {
         logger.error('Error connecting to MongoDB or updating account MEGA settings.');
         throw error;
@@ -466,9 +513,12 @@ export async function deleteVideoEvent(id, ringAccountId) {
     return result.deletedCount;
 }
 
-export async function getOldestVideoEventsToArchive(days = 30, ringAccountId, megaAccountEmail) {
+export async function getOldestVideoEventsToArchive(days = 30, ringAccountId, megaAccountEmails) {
     const accountId = validateRingAccountId(ringAccountId);
-    const accountEmail = normalizeEmail(megaAccountEmail);
+    const uniqueEmails = [...new Set((Array.isArray(megaAccountEmails) ? megaAccountEmails : [megaAccountEmails])
+        .map((email) => normalizeEmail(email))
+        .filter(Boolean))];
+    if (!uniqueEmails.length) return [];
     try {
         await client.connect();
         const collection = client.db(dbName).collection(eventsCollectionName);
@@ -477,7 +527,11 @@ export async function getOldestVideoEventsToArchive(days = 30, ringAccountId, me
             archived: { $ne: true },
             $and: [
                 { $or: [{ megaLink: { $exists: true } }, { thumbnailLink: { $exists: true } }] },
-                { megaAccountEmail: accountEmail }
+                {
+                    megaAccountEmail: uniqueEmails.length === 1
+                        ? uniqueEmails[0]
+                        : { $in: uniqueEmails }
+                }
             ]
         };
         const [oldest] = await collection.find(unarchived, { projection: { timestamp: 1 } })
@@ -488,7 +542,7 @@ export async function getOldestVideoEventsToArchive(days = 30, ringAccountId, me
         const cutoff = new Date(oldest.timestamp.getTime() + days * 24 * 60 * 60 * 1000);
         const events = await collection.find(
             { ...unarchived, timestamp: { $lt: cutoff } },
-            { projection: { _id: 1, megaLink: 1, thumbnailLink: 1 } }
+            { projection: { _id: 1, megaLink: 1, thumbnailLink: 1, megaAccountEmail: 1 } }
         ).toArray();
         return events.map(({ _id, ...event }) => ({ ...event, id: _id }));
     } catch (error) {

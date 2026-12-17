@@ -8,7 +8,7 @@ const a = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const b = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const videoLink = 'https://mega.nz/file/abcdefgh#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const thumbnailLink = 'https://mega.nz/file/ijklmnop#AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
-let events, deleted, calls, storage, server, url;
+let events, deleted, calls, opened, configuredAccounts, storages, storage, server, url;
 
 before(async () => {
   const app = express();
@@ -21,8 +21,11 @@ before(async () => {
       return events.filter(event => ids.includes(event.id));
     },
     deleteEvent: async (id, account) => { assert.equal(account, '123'); deleted.push(id); return 1; },
-    getMegaSettings: async () => ({ email: 'storage@example.com', password: 'password' }),
-    openMegaStorage: async () => storage,
+    getMegaAccounts: async () => configuredAccounts,
+    openMegaStorage: async credentials => {
+      opened.push(credentials.email);
+      return storages.get(credentials.email);
+    },
     logger: { error() {} }
   }));
   server = await new Promise(resolve => {
@@ -35,6 +38,8 @@ beforeEach(() => {
   events = [];
   deleted = [];
   calls = [];
+  opened = [];
+  configuredAccounts = [{ email: 'storage@example.com', password: 'password' }];
   storage = {
     files: {
       videoNode: { shareId: 'abcdefgh', delete: async permanent => calls.push(['video', permanent]) },
@@ -42,6 +47,7 @@ beforeEach(() => {
     },
     close: () => calls.push(['close'])
   };
+  storages = new Map([['storage@example.com', storage]]);
 });
 
 async function remove(ids) {
@@ -91,6 +97,42 @@ test('reports partial failures and deletes events without files', async () => {
   assert.equal(response.status, 500);
   assert.deepEqual(response.body, { deletedIds: [a], failedIds: [b], notFoundIds: [] });
   assert.deepEqual(deleted, [a]);
+});
+
+test('deletes each event on its owning MEGA account and closes every storage', async () => {
+  configuredAccounts = [
+    { email: 'storage@example.com', password: 'password' },
+    { email: 'second@example.com', password: 'second-password' }
+  ];
+  const firstStorage = {
+    files: {
+      videoNode: { shareId: 'abcdefgh', delete: async permanent => calls.push(['first-video', permanent]) }
+    },
+    close: () => calls.push(['first-close'])
+  };
+  const secondStorage = {
+    files: {
+      secondNode: { shareId: 'ijklmnop', delete: async permanent => calls.push(['second-thumb', permanent]) }
+    },
+    close: () => calls.push(['second-close'])
+  };
+  storages.set('storage@example.com', firstStorage);
+  storages.set('second@example.com', secondStorage);
+  events = [
+    { id: a, megaLink: videoLink, megaAccountEmail: 'storage@example.com' },
+    { id: b, megaLink: thumbnailLink, megaAccountEmail: 'second@example.com' }
+  ];
+  const response = await remove([a, b]);
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body, { deletedIds: [a, b], failedIds: [], notFoundIds: [] });
+  assert.deepEqual(opened, ['storage@example.com', 'second@example.com']);
+  assert.deepEqual(calls, [
+    ['first-video', true],
+    ['second-thumb', true],
+    ['first-close'],
+    ['second-close']
+  ]);
+  assert.deepEqual(deleted, [a, b]);
 });
 
 test('finds files by key when their public link was removed', async () => {

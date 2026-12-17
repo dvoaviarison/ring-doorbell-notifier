@@ -21,7 +21,7 @@ import { createReadStream } from 'fs';
 import { stat } from 'fs/promises';
 import { checkFileExists, purgeLocalFiles } from '../fileHelper/index.mjs';
 import { trackPendingUpload } from '../fileHelper/pendingUpload.mjs';
-import { openMegaStorage, uploadFileToMega } from './index.mjs';
+import { openMegaStorage, uploadFileToMega, uploadFileToMegaWithAccount } from './index.mjs';
 
 describe('MEGA uploads', () => {
     const credentials = { email: 'owner@example.com', password: 'owner-password' };
@@ -63,5 +63,52 @@ describe('MEGA uploads', () => {
         expect(() => openMegaStorage()).toThrow('MEGA email and password are required.');
         await expect(uploadFileToMega('recording.mp4')).rejects.toThrow('MEGA email and password are required.');
         expect(Storage).not.toHaveBeenCalled();
+    });
+
+    it('uploads to the configured account with the most free space', async () => {
+        const accounts = [
+            { email: 'first@example.com', password: 'first-password' },
+            { email: 'second@example.com', password: 'second-password' }
+        ];
+        const uploads = {};
+        const storages = {};
+        for (const [index, account] of accounts.entries()) {
+            uploads[account.email] = jest.fn().mockReturnValue({
+                complete: Promise.resolve({ link: jest.fn().mockResolvedValue(`https://mega.example/${index}`) })
+            });
+            storages[account.email] = {
+                getAccountInfo: jest.fn().mockResolvedValue(index === 0
+                    ? { spaceUsed: 500, spaceTotal: 1000 }
+                    : { spaceUsed: 100, spaceTotal: 1000 }),
+                upload: uploads[account.email],
+                close: jest.fn()
+            };
+        }
+        Storage.mockImplementation(credentials => ({ ready: Promise.resolve(storages[credentials.email]) }));
+
+        try {
+            await expect(uploadFileToMegaWithAccount('recording.mp4', accounts)).resolves.toEqual({
+                link: 'https://mega.example/1',
+                account: accounts[1]
+            });
+        } finally {
+            Storage.mockImplementation(() => ({
+                ready: Promise.resolve({
+                    upload: jest.fn().mockReturnValue({
+                        complete: Promise.resolve({ link: jest.fn().mockResolvedValue('https://mega.example/file') })
+                    })
+                })
+            }));
+        }
+
+        expect(Storage).toHaveBeenCalledWith({ ...accounts[0], userAgent: 'RingDoorbellNotifier' });
+        expect(Storage).toHaveBeenCalledWith({ ...accounts[1], userAgent: 'RingDoorbellNotifier' });
+        expect(storages[accounts[0].email].close).toHaveBeenCalledTimes(1);
+        expect(uploads[accounts[0].email]).not.toHaveBeenCalled();
+        expect(uploads[accounts[1].email]).toHaveBeenCalledWith(
+            { name: 'recording.mp4', size: 12 },
+            'video-stream'
+        );
+        expect(storages[accounts[1].email].close).toHaveBeenCalledTimes(1);
     });
 });

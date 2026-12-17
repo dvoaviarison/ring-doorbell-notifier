@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { File } from 'megajs';
 
-export function createEventDeleteRouter({ getRingAccountId, getEvents, deleteEvent, getMegaSettings, openMegaStorage, logger }) {
+export function createEventDeleteRouter({ getRingAccountId, getEvents, deleteEvent, getMegaAccounts, openMegaStorage, logger }) {
   const router = Router();
   router.delete('/', async (req, res) => {
     const ids = req.body?.ids;
@@ -13,23 +13,32 @@ export function createEventDeleteRouter({ getRingAccountId, getEvents, deleteEve
 
     const requestedIds = ids.map(id => id.toLowerCase());
     const result = { deletedIds: [], failedIds: [], notFoundIds: [] };
-    let storage;
+    const storages = new Map();
     try {
       const accountId = getRingAccountId(req.ringOwner);
       const events = await getEvents(requestedIds, accountId);
       const found = new Set(events.map(event => event.id));
       result.notFoundIds = requestedIds.filter(id => !found.has(id));
-      let credentials;
+      let accounts;
       for (const event of events) {
         try {
           const links = [event.megaLink, event.thumbnailLink].filter(link => link != null && link !== '');
           if (links.length) {
-            credentials ??= await getMegaSettings(req.ringOwner);
-            if (!credentials?.email || !credentials?.password || typeof event.megaAccountEmail !== 'string' ||
-                credentials.email.trim().toLowerCase() !== event.megaAccountEmail.trim().toLowerCase()) {
+            accounts ??= await getMegaAccounts(req.ringOwner);
+            const eventEmail = typeof event.megaAccountEmail === 'string'
+              ? event.megaAccountEmail.trim().toLowerCase()
+              : '';
+            const credentials = (Array.isArray(accounts) ? accounts : [accounts])
+              .find(account => account?.email && account?.password &&
+                account.email.trim().toLowerCase() === eventEmail);
+            if (!credentials) {
               throw new Error('The MEGA account used for this event is not configured.');
             }
-            storage ??= await openMegaStorage(credentials);
+            let storage = storages.get(eventEmail);
+            if (!storage) {
+              storage = await openMegaStorage(credentials);
+              storages.set(eventEmail, storage);
+            }
             for (const link of links) {
               const url = new URL(link);
               if (url.protocol !== 'https:' || !['mega.nz', 'mega.co.nz'].includes(url.hostname) ||
@@ -53,7 +62,7 @@ export function createEventDeleteRouter({ getRingAccountId, getEvents, deleteEve
       logger.error('Could not delete events:', error);
       return res.status(500).json({ error: 'Could not delete events.', ...result });
     } finally {
-      storage?.close();
+      for (const storage of storages.values()) storage?.close();
     }
   });
   return router;

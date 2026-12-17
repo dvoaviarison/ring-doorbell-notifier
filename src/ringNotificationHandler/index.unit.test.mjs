@@ -18,7 +18,7 @@ jest.mock('../helpers/videoHelper/index.mjs', () => ({
 }));
 
 jest.mock('../helpers/uploadHelper/index.mjs', () => ({
-    uploadFileToMega: jest.fn()
+    uploadFileToMegaWithAccount: jest.fn()
 }));
 
 jest.mock('../helpers/messageHelper/index.mjs', () => ({
@@ -55,7 +55,7 @@ jest.mock('../helpers/fileHelper/index.mjs', () => ({
 import { handleRingNotification as handleAccountNotification } from './index.mjs';
 import { sendSlackNotificationWithVideo } from '../helpers/notificationHelper/index.mjs';
 import { recordVideoFromCamera } from '../helpers/videoHelper/index.mjs';
-import { uploadFileToMega } from '../helpers/uploadHelper/index.mjs';
+import { uploadFileToMegaWithAccount } from '../helpers/uploadHelper/index.mjs';
 import { formatMessage } from '../helpers/messageHelper/index.mjs';
 import { getAIPoweredVideoDescription } from '../helpers/aiHelper/index.mjs';
 import { trackPendingUpload } from '../helpers/fileHelper/pendingUpload.mjs';
@@ -69,7 +69,8 @@ describe('handleRingNotification', () => {
     const accountEmail = 'person@example.com';
     const handleRingNotification = (camera, notification, email) => handleAccountNotification(camera, notification, email, '123');
     const slackSettings = { botToken: 'test-token', channelId: 'test-channel' };
-    const megaCredentials = { email: 'mega@example.com', password: 'mega-password' };
+    const megaAccount = { email: 'mega@example.com', password: 'mega-password' };
+    const megaCredentials = [megaAccount];
     const videoFileName = `Front door-${createHash('sha256').update(accountEmail).digest('hex').slice(0, 12)}-2026-11-01_120000-test-uuid.mp4`;
     const previousAiEnabled = process.env.APP_ENABLE_AI;
 
@@ -82,7 +83,7 @@ describe('handleRingNotification', () => {
         sendSlackNotificationWithVideo.mockReset();
         trackPendingUpload.mockReset().mockImplementation(() => jest.fn());
         recordVideoFromCamera.mockReset();
-        uploadFileToMega.mockReset();
+        uploadFileToMegaWithAccount.mockReset();
         storeVideoEvent.mockReset();
         archiveOldEventsIfStorageFull.mockReset().mockResolvedValue(0);
         notifyPushSubscribers.mockReset();
@@ -104,7 +105,7 @@ describe('handleRingNotification', () => {
         const secondSettings = { botToken: 'second-token', channelId: 'second-channel' };
         getSlackSettings.mockImplementation(async email => email === accountEmail ? slackSettings : secondSettings);
         recordVideoFromCamera.mockResolvedValue(undefined);
-        uploadFileToMega.mockResolvedValue('https://mega.example/video');
+        uploadFileToMegaWithAccount.mockResolvedValue({ link: 'https://mega.example/video', account: megaAccount });
         sendSlackNotificationWithVideo.mockResolvedValue({});
         const camera = { name: 'Front door' };
         await handleAccountNotification(camera, {
@@ -113,11 +114,11 @@ describe('handleRingNotification', () => {
         }, [accountEmail, 'second@example.com', accountEmail], '123');
         await new Promise(setImmediate);
         expect(recordVideoFromCamera).toHaveBeenCalledTimes(1);
-        expect(uploadFileToMega).toHaveBeenCalledTimes(1);
+        expect(uploadFileToMegaWithAccount).toHaveBeenCalledTimes(1);
         expect(storeVideoEvent).toHaveBeenCalledTimes(1);
         expect(storeVideoEvent).toHaveBeenCalledWith(
             'Motion detected', 'https://mega.example/video', expect.any(Date),
-            videoFileName, 'Front door', null, '123', 'event-1', megaCredentials
+            videoFileName, 'Front door', null, '123', 'event-1', megaAccount
         );
         expect(archiveOldEventsIfStorageFull).toHaveBeenCalledWith(accountEmail, '123', megaCredentials);
         expect(sendSlackNotificationWithVideo).toHaveBeenCalledTimes(1);
@@ -138,7 +139,7 @@ describe('handleRingNotification', () => {
         }, accountEmail)).rejects.toThrow('MEGA storage is not configured.');
 
         expect(recordVideoFromCamera).not.toHaveBeenCalled();
-        expect(uploadFileToMega).not.toHaveBeenCalled();
+        expect(uploadFileToMegaWithAccount).not.toHaveBeenCalled();
         expect(getSlackSettings).not.toHaveBeenCalled();
     });
 
@@ -147,7 +148,7 @@ describe('handleRingNotification', () => {
         trackPendingUpload.mockReturnValue(releaseFile);
         getSlackSettings.mockResolvedValue(slackSettings);
         recordVideoFromCamera.mockResolvedValue(undefined);
-        uploadFileToMega.mockResolvedValue('https://mega.example/video');
+        uploadFileToMegaWithAccount.mockResolvedValue({ link: 'https://mega.example/video', account: megaAccount });
         sendSlackNotificationWithVideo.mockRejectedValueOnce(new Error('Slack unavailable')).mockResolvedValueOnce({});
         await expect(handleAccountNotification({ name: 'Front door' }, {
             android_config: { body: 'Motion detected' }
@@ -159,7 +160,7 @@ describe('handleRingNotification', () => {
     it('continues recording and notifying members if the owner Slack settings lookup fails', async () => {
         getSlackSettings.mockRejectedValueOnce(new Error('settings unavailable')).mockResolvedValueOnce(slackSettings);
         recordVideoFromCamera.mockResolvedValue(undefined);
-        uploadFileToMega.mockResolvedValue('https://mega.example/video');
+        uploadFileToMegaWithAccount.mockResolvedValue({ link: 'https://mega.example/video', account: megaAccount });
         sendSlackNotificationWithVideo.mockResolvedValue({});
         await handleAccountNotification({ name: 'Front door' }, {
             android_config: { body: 'Motion detected' }
@@ -178,8 +179,8 @@ describe('handleRingNotification', () => {
             resolveRecording = resolve;
         });
         recordVideoFromCamera.mockReturnValue(recording);
-        uploadFileToMega.mockImplementation((fileName) => fileName.endsWith('.jpg')
-            ? Promise.resolve('https://mega.example/thumbnail')
+        uploadFileToMegaWithAccount.mockImplementation((fileName) => fileName.endsWith('.jpg')
+            ? Promise.resolve({ link: 'https://mega.example/thumbnail', account: megaAccount })
             : new Promise((resolve) => {
                 resolveMega = resolve;
             }));
@@ -201,14 +202,14 @@ describe('handleRingNotification', () => {
         expect(recordVideoFromCamera).toHaveBeenCalledWith(camera, videoFileName, 10);
         expect(trackPendingUpload).toHaveBeenCalledWith(`/recordings/${videoFileName}`);
         expect(trackPendingUpload.mock.results[0].value).not.toHaveBeenCalled();
-        expect(uploadFileToMega).not.toHaveBeenCalled();
+        expect(uploadFileToMegaWithAccount).not.toHaveBeenCalled();
         expect(sendSlackNotificationWithVideo).not.toHaveBeenCalled();
 
         resolveRecording();
         await new Promise(setImmediate);
 
         expect(formatMessage).toHaveBeenCalledWith('Motion detected');
-        expect(uploadFileToMega).toHaveBeenCalledWith(videoFileName, megaCredentials);
+        expect(uploadFileToMegaWithAccount).toHaveBeenCalledWith(videoFileName, megaCredentials);
         expect(sendSlackNotificationWithVideo).toHaveBeenCalledWith(
             '@channel: Motion detected',
             videoFileName,
@@ -222,7 +223,7 @@ describe('handleRingNotification', () => {
         await expect(notificationPromise).resolves.toBe('@channel: Motion detected');
         expect(trackPendingUpload.mock.results[0].value).toHaveBeenCalledTimes(1);
         expect(purgeLocalFiles).toHaveBeenCalled();
-        resolveMega('https://mega.example/video');
+        resolveMega({ link: 'https://mega.example/video', account: megaAccount });
         await new Promise(setImmediate);
         expect(storeVideoEvent).toHaveBeenCalledWith(
             'Motion detected',
@@ -231,7 +232,7 @@ describe('handleRingNotification', () => {
             videoFileName,
             'Front door',
             null,
-            '123', undefined, megaCredentials
+            '123', undefined, megaAccount
         );
     });
 
@@ -244,7 +245,7 @@ describe('handleRingNotification', () => {
         )).rejects.toThrow('camera offline');
         expect(trackPendingUpload).toHaveBeenCalledWith(`/recordings/${videoFileName}`);
         expect(trackPendingUpload.mock.results[0].value).toHaveBeenCalledTimes(1);
-        expect(uploadFileToMega).not.toHaveBeenCalled();
+        expect(uploadFileToMegaWithAccount).not.toHaveBeenCalled();
     });
 
     it('uses the AI description as the Slack video message when AI is enabled', async () => {
@@ -253,7 +254,7 @@ describe('handleRingNotification', () => {
         getAIPoweredVideoDescription.mockReturnValue(new Promise((resolve) => {
             resolveDescription = resolve;
         }));
-        uploadFileToMega.mockResolvedValue('https://mega.example/video');
+        uploadFileToMegaWithAccount.mockResolvedValue({ link: 'https://mega.example/video', account: megaAccount });
         sendSlackNotificationWithVideo.mockResolvedValue({});
 
         const camera = {
@@ -268,7 +269,7 @@ describe('handleRingNotification', () => {
         const notificationPromise = handleRingNotification(camera, notification, accountEmail);
         await new Promise(setImmediate);
 
-        expect(uploadFileToMega).toHaveBeenCalledWith(videoFileName, megaCredentials);
+        expect(uploadFileToMegaWithAccount).toHaveBeenCalledWith(videoFileName, megaCredentials);
         expect(getAIPoweredVideoDescription).toHaveBeenCalledWith(
             videoFileName,
             'Front door'
@@ -291,7 +292,7 @@ describe('handleRingNotification', () => {
             videoFileName,
             'Front door',
             'person',
-            '123', undefined, megaCredentials
+            '123', undefined, megaAccount
         );
         expect(notifyPushSubscribers).toHaveBeenCalledWith({
             description: 'A person is at the front door.',
@@ -307,7 +308,7 @@ describe('handleRingNotification', () => {
         process.env.APP_ENABLE_AI = 'true';
         recordVideoFromCamera.mockResolvedValue(undefined);
         getAIPoweredVideoDescription.mockRejectedValue(new Error('Invalid AI response'));
-        uploadFileToMega.mockResolvedValue('https://mega.example/video');
+        uploadFileToMegaWithAccount.mockResolvedValue({ link: 'https://mega.example/video', account: megaAccount });
         sendSlackNotificationWithVideo.mockResolvedValue({});
 
         await expect(handleRingNotification({ name: 'Front door' }, {
@@ -316,7 +317,7 @@ describe('handleRingNotification', () => {
         await new Promise(setImmediate);
         expect(storeVideoEvent).toHaveBeenCalledWith(
             'Motion detected', 'https://mega.example/video', expect.any(Date),
-            videoFileName, 'Front door', null, '123', undefined, megaCredentials
+            videoFileName, 'Front door', null, '123', undefined, megaAccount
         );
     });
 
@@ -324,7 +325,7 @@ describe('handleRingNotification', () => {
         process.env.APP_ENABLE_AI = aiEnabled;
         recordVideoFromCamera.mockResolvedValue(undefined);
         getAIPoweredVideoDescription.mockResolvedValue({ description: 'Front door: Motion detected', category: 'delivery' });
-        uploadFileToMega.mockResolvedValue('https://mega.example/video');
+        uploadFileToMegaWithAccount.mockResolvedValue({ link: 'https://mega.example/video', account: megaAccount });
         sendSlackNotificationWithVideo.mockResolvedValue({});
 
         await handleRingNotification({ name: 'Front door' }, {
@@ -340,7 +341,7 @@ describe('handleRingNotification', () => {
             videoFileName,
             'Front door',
             aiEnabled === 'true' ? 'delivery' : null,
-            '123', undefined, megaCredentials
+            '123', undefined, megaAccount
         );
         expect(formatMessage).toHaveBeenCalledWith('Motion detected');
         expect(notifyPushSubscribers).toHaveBeenCalledWith(expect.objectContaining({
@@ -356,7 +357,7 @@ describe('handleRingNotification', () => {
         process.env.APP_ENABLE_AI = aiEnabled;
         recordVideoFromCamera.mockResolvedValue(undefined);
         getAIPoweredVideoDescription.mockResolvedValue({ description: body, category: 'uncategorized' });
-        uploadFileToMega.mockResolvedValue('https://mega.example/video');
+        uploadFileToMegaWithAccount.mockResolvedValue({ link: 'https://mega.example/video', account: megaAccount });
         sendSlackNotificationWithVideo.mockResolvedValue({});
 
         await handleRingNotification({ name: 'Front door' }, { android_config: { body } }, accountEmail);
@@ -364,7 +365,7 @@ describe('handleRingNotification', () => {
 
         expect(storeVideoEvent).toHaveBeenCalledWith(
             'Motion detected', 'https://mega.example/video', expect.any(Date),
-            videoFileName, 'Front door', aiEnabled === 'true' ? 'uncategorized' : null, '123', undefined, megaCredentials
+            videoFileName, 'Front door', aiEnabled === 'true' ? 'uncategorized' : null, '123', undefined, megaAccount
         );
         expect(notifyPushSubscribers).toHaveBeenCalledWith(expect.objectContaining({ description: 'Motion detected' }), accountEmail);
         expect(sendSlackNotificationWithVideo).toHaveBeenCalledWith(
@@ -373,7 +374,7 @@ describe('handleRingNotification', () => {
     });
 
     it('sends the Slack video even when the Mega upload fails', async () => {
-        uploadFileToMega.mockRejectedValue(new Error('Mega unavailable'));
+        uploadFileToMegaWithAccount.mockRejectedValue(new Error('Mega unavailable'));
         sendSlackNotificationWithVideo.mockResolvedValue({});
 
         const camera = {
@@ -397,7 +398,7 @@ describe('handleRingNotification', () => {
     });
 
     it('sends the Slack video even when saving the Mega event to MongoDB fails', async () => {
-        uploadFileToMega.mockResolvedValue('https://mega.example/video');
+        uploadFileToMegaWithAccount.mockResolvedValue({ link: 'https://mega.example/video', account: megaAccount });
         storeVideoEvent.mockRejectedValue(new Error('MongoDB unavailable'));
         sendSlackNotificationWithVideo.mockResolvedValue({});
 
@@ -424,7 +425,7 @@ describe('handleRingNotification', () => {
             videoFileName,
             'Front door',
             null,
-            '123', undefined, megaCredentials
+            '123', undefined, megaAccount
         );
         expect(notifyPushSubscribers).not.toHaveBeenCalled();
     });
@@ -435,7 +436,7 @@ describe('handleRingNotification', () => {
         trackPendingUpload.mockImplementation((filePath) =>
             filePath.endsWith('.jpg') ? jest.fn() : releaseFile
         );
-        uploadFileToMega.mockReturnValue(new Promise(() => {}));
+        uploadFileToMegaWithAccount.mockReturnValue(new Promise(() => {}));
         sendSlackNotificationWithVideo.mockReturnValue(new Promise((_, reject) => {
             rejectSlack = reject;
         }));
@@ -462,7 +463,7 @@ describe('handleRingNotification', () => {
     it('keeps the recording when Slack is not configured and the Mega upload fails', async () => {
         getSlackSettings.mockResolvedValue(null);
         recordVideoFromCamera.mockResolvedValue(undefined);
-        uploadFileToMega.mockRejectedValue(new Error('Mega unavailable'));
+        uploadFileToMegaWithAccount.mockRejectedValue(new Error('Mega unavailable'));
 
         await handleRingNotification({ name: 'Front door' }, { android_config: { body: 'Motion detected' } }, accountEmail);
         await new Promise(setImmediate);
@@ -473,7 +474,7 @@ describe('handleRingNotification', () => {
     it('records and persists events when Slack is not configured for the account', async () => {
         getSlackSettings.mockResolvedValue(null);
         recordVideoFromCamera.mockResolvedValue(undefined);
-        uploadFileToMega.mockResolvedValue('https://mega.example/video');
+        uploadFileToMegaWithAccount.mockResolvedValue({ link: 'https://mega.example/video', account: megaAccount });
 
         await expect(handleRingNotification({ name: 'Front door' }, {
             android_config: { body: 'Motion detected' }
@@ -488,7 +489,7 @@ describe('handleRingNotification', () => {
             videoFileName,
             'Front door',
             null,
-            '123', undefined, megaCredentials
+            '123', undefined, megaAccount
         );
         expect(notifyPushSubscribers).toHaveBeenCalledWith(expect.any(Object), accountEmail);
     });
@@ -497,7 +498,7 @@ describe('handleRingNotification', () => {
         getSlackSettings.mockResolvedValue(null);
         recordVideoFromCamera.mockResolvedValue(undefined);
         let finishUpload;
-        uploadFileToMega.mockReturnValue(new Promise(resolve => {
+        uploadFileToMegaWithAccount.mockReturnValue(new Promise(resolve => {
             finishUpload = resolve;
         }));
 
@@ -521,13 +522,13 @@ describe('handleRingNotification', () => {
             eventId: 'ring-doorbell-event'
         });
 
-        finishUpload('https://mega.example/video');
+        finishUpload({ link: 'https://mega.example/video', account: megaAccount });
         await new Promise(setImmediate);
         expect(notifyPushSubscribers).toHaveBeenCalledTimes(1);
         expect(storeVideoEvent).toHaveBeenCalledWith(
             'Someone pressed the doorbell', 'https://mega.example/video', expect.any(Date),
             videoFileName, 'Front door', null, '123',
-            JSON.stringify(['doorbell-press', 'ring-doorbell-event']), megaCredentials, true
+            JSON.stringify(['doorbell-press', 'ring-doorbell-event']), megaAccount, true
         );
     });
 });

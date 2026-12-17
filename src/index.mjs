@@ -27,7 +27,7 @@ import {
   setPushCategories,
   getSlackSettings,
   updateSlackSettings,
-  getMegaSettings,
+  getMegaAccounts,
   getMegaSettingsStatus,
   updateMegaSettings,
   getSlackSigningCandidates,
@@ -129,7 +129,7 @@ app.use(contextMiddleware);
 setupApiDocs(app, apiSpec);
 app.use('/settings', createSlackSettingsRouter({ getSlackSettings, updateSlackSettings, logger }));
 app.use('/settings', createMegaSettingsRouter({
-  getMegaSettings, getMegaSettingsStatus, updateMegaSettings, openMegaStorage, logger
+  getMegaAccounts, getMegaSettingsStatus, updateMegaSettings, openMegaStorage, logger
 }));
 app.use('/settings/ring-access', createRingOwnershipRouter(ownership, logger, async email => {
   await ringAccounts.deactivate(email);
@@ -158,12 +158,12 @@ app.post('/capture', async (req, res) => {
 
   let megaCredentials;
   try {
-    megaCredentials = await getMegaSettings(req.ringOwner);
+    megaCredentials = await getMegaAccounts(req.ringOwner);
   } catch (error) {
     logger.error('Could not load MEGA settings for capture:', error);
     return res.status(500).send('Could not check MEGA storage settings.');
   }
-  if (!megaCredentials?.email || !megaCredentials?.password) {
+  if (!Array.isArray(megaCredentials) || !megaCredentials.length) {
     return res.status(409).send('Set up MEGA storage in Settings before capturing video.');
   }
 
@@ -189,7 +189,7 @@ app.use('/events', createEventDeleteRouter({
   getRingAccountId: owner => ringAccounts.getRingAccountId(owner),
   getEvents: getVideoEventsForDeletion,
   deleteEvent: deleteVideoEvent,
-  getMegaSettings, openMegaStorage, logger
+  getMegaAccounts, openMegaStorage, logger
 }));
 app.use('/events/chat', createEventChatRouter({
   getRingAccountId: owner => ringAccounts.getRingAccountId(owner),

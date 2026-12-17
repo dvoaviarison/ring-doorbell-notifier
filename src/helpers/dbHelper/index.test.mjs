@@ -62,7 +62,7 @@ import {
     setPushCategories,
     getSlackSettings,
     updateSlackSettings,
-    getMegaSettings,
+    getMegaAccounts,
     getMegaCredentials,
     getMegaSettingsStatus,
     updateMegaSettings,
@@ -318,7 +318,25 @@ describe('Ring refresh token persistence', () => {
                 { megaAccountEmail: 'mega@example.com' }
             ],
             timestamp: { $lt: new Date('2026-10-31T00:00:00.000Z') }
-        }, { projection: { _id: 1, megaLink: 1, thumbnailLink: 1 } });
+        }, { projection: { _id: 1, megaLink: 1, thumbnailLink: 1, megaAccountEmail: 1 } });
+    });
+
+    it('selects archivable events across multiple MEGA accounts', async () => {
+        eventCursor.toArray
+            .mockResolvedValueOnce([{ timestamp: new Date('2026-10-01T00:00:00.000Z') }])
+            .mockResolvedValueOnce([]);
+
+        await expect(getOldestVideoEventsToArchive(30, '123', ['owner@example.com', 'second@example.com']))
+            .resolves.toEqual([]);
+
+        expect(client.find).toHaveBeenNthCalledWith(1, {
+            ringAccountId: '123',
+            archived: { $ne: true },
+            $and: [
+                { $or: [{ megaLink: { $exists: true } }, { thumbnailLink: { $exists: true } }] },
+                { megaAccountEmail: { $in: ['owner@example.com', 'second@example.com'] } }
+            ]
+        }, { projection: { timestamp: 1 } });
     });
 
     it('isolates reads by verified Ring account and rejects missing identities', async () => {
@@ -537,22 +555,45 @@ describe('Ring refresh token persistence', () => {
         expect(update).not.toHaveProperty('signingSecret');
     });
 
-    it('requires account MEGA settings', async () => {
+    it('requires account MEGA settings and reads legacy and multi-account records', async () => {
         client.findOne.mockResolvedValue(null);
 
-        await expect(getMegaSettings('Person@Example.com')).resolves.toBeNull();
+        await expect(getMegaAccounts('Person@Example.com')).resolves.toEqual([]);
         await expect(getMegaCredentials('Person@Example.com')).rejects.toThrow('MEGA storage is not configured for this Ring owner.');
         await expect(getMegaSettingsStatus('Person@Example.com')).resolves.toEqual({
-            hasCredentials: false
+            hasCredentials: false,
+            accountCount: 0
         });
 
         client.findOne.mockResolvedValue({ email: 'owner@example.com', password: 'owner-password' });
-        await expect(getMegaCredentials('Person@Example.com')).resolves.toEqual({
+        await expect(getMegaAccounts('Person@Example.com')).resolves.toEqual([{
             email: 'owner@example.com',
             password: 'owner-password'
-        });
+        }]);
+        await expect(getMegaCredentials('Person@Example.com')).resolves.toEqual([{
+            email: 'owner@example.com',
+            password: 'owner-password'
+        }]);
         await expect(getMegaSettingsStatus('Person@Example.com')).resolves.toEqual({
-            hasCredentials: true
+            hasCredentials: true,
+            accountCount: 1
+        });
+
+        client.findOne.mockResolvedValue({
+            accounts: [
+                { email: 'Owner@Example.com', password: 'owner-password' },
+                { email: 'second@example.com', password: 'second-password' },
+                { email: 'owner@example.com', password: 'duplicate' },
+                { email: 'incomplete@example.com' }
+            ]
+        });
+        await expect(getMegaAccounts('Person@Example.com')).resolves.toEqual([
+            { email: 'owner@example.com', password: 'owner-password' },
+            { email: 'second@example.com', password: 'second-password' }
+        ]);
+        await expect(getMegaSettingsStatus('Person@Example.com')).resolves.toEqual({
+            hasCredentials: true,
+            accountCount: 2
         });
     });
 
@@ -565,19 +606,88 @@ describe('Ring refresh token persistence', () => {
             .rejects.toThrow('Both MEGA email and password are required.');
 
         client.findOne.mockResolvedValueOnce(null);
-        await updateMegaSettings('Person@Example.com', { email: 'owner@example.com', password: 'owner-password' });
+        await updateMegaSettings('Person@Example.com', { email: 'Owner@Example.com', password: 'owner-password' });
         expect(client.updateOne).toHaveBeenCalledWith(
             { key: 'account:person@example.com:megaSettings', accountEmail: 'person@example.com' },
-            { $set: {
-                email: 'owner@example.com',
-                password: 'owner-password',
-                accountEmail: 'person@example.com',
-                key: 'account:person@example.com:megaSettings',
-                type: 'megaSettings'
-            } },
+            {
+                $set: {
+                    accounts: [{ email: 'owner@example.com', password: 'owner-password' }],
+                    accountEmail: 'person@example.com',
+                    key: 'account:person@example.com:megaSettings',
+                    type: 'megaSettings'
+                },
+                $unset: { email: '', password: '' }
+            },
+            { upsert: true }
+        );
+    });
+
+    it('saves multiple MEGA accounts and validates the list', async () => {
+        await expect(updateMegaSettings('Person@Example.com', {
+            accounts: [
+                { email: 'owner@example.com', password: 'owner-password' },
+                { email: 'empty@example.com', password: '' }
+            ]
+        })).rejects.toThrow('Both MEGA email and password are required for each MEGA account.');
+
+        await expect(updateMegaSettings('Person@Example.com', {
+            accounts: [
+                { email: 'owner@example.com', password: 'owner-password' },
+                { email: 'Owner@Example.com', password: 'second-password' }
+            ]
+        })).rejects.toThrow('Each MEGA account email must be unique.');
+
+        await expect(updateMegaSettings('Person@Example.com', {
+            accounts: Array.from({ length: 21 }, (_, index) => ({
+                email: `mega${index}@example.com`,
+                password: 'password'
+            }))
+        })).rejects.toThrow('You can configure up to 20 MEGA accounts.');
+
+        client.findOne.mockResolvedValue({
+            accounts: [
+                { email: 'owner@example.com', password: 'owner-password' },
+                { email: 'second@example.com', password: 'second-password' }
+            ]
+        });
+        await updateMegaSettings('Person@Example.com', {
+            accounts: [
+                { email: ' Owner@Example.com ', password: 'owner-password' },
+                { email: 'second@example.com', password: 'second-password' }
+            ]
+        });
+        expect(client.updateOne).toHaveBeenLastCalledWith(
+            { key: 'account:person@example.com:megaSettings', accountEmail: 'person@example.com' },
+            {
+                $set: {
+                    accounts: [
+                        { email: 'owner@example.com', password: 'owner-password' },
+                        { email: 'second@example.com', password: 'second-password' }
+                    ],
+                    accountEmail: 'person@example.com',
+                    key: 'account:person@example.com:megaSettings',
+                    type: 'megaSettings'
+                },
+                $unset: { email: '', password: '' }
+            },
             { upsert: true }
         );
 
+        client.findOne.mockResolvedValueOnce(null);
+        await updateMegaSettings('Person@Example.com', { accounts: [] });
+        expect(client.updateOne).toHaveBeenLastCalledWith(
+            { key: 'account:person@example.com:megaSettings', accountEmail: 'person@example.com' },
+            {
+                $set: {
+                    accounts: [],
+                    accountEmail: 'person@example.com',
+                    key: 'account:person@example.com:megaSettings',
+                    type: 'megaSettings'
+                },
+                $unset: { email: '', password: '' }
+            },
+            { upsert: true }
+        );
     });
 
     it('returns only account-scoped Slack settings and signing candidates', async () => {

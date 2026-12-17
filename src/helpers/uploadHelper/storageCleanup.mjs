@@ -22,17 +22,37 @@ export async function archiveOldEventsIfStorageFull(ownerEmail, ringAccountId, c
     if (cleanupInProgress.has(ownerEmail) || Date.now() - (lastCheckAt.get(ownerEmail) ?? 0) < minCheckIntervalMs) return 0;
     cleanupInProgress.add(ownerEmail);
     lastCheckAt.set(ownerEmail, Date.now());
-    let storage;
+    const accounts = (Array.isArray(credentials) ? credentials : [credentials])
+        .filter(account => account?.email && account?.password);
+    const storages = new Map();
     try {
-        storage = await openMegaStorage(credentials);
-        const { spaceUsed, spaceTotal } = await storage.getAccountInfo();
+        if (!accounts.length) return 0;
+        let spaceUsed = 0;
+        let spaceTotal = 0;
+        for (const account of accounts) {
+            try {
+                const storage = await openMegaStorage(account);
+                storages.set(account.email.toLowerCase(), storage);
+                const info = await storage.getAccountInfo();
+                if (!(info.spaceTotal > 0) || !Number.isFinite(info.spaceUsed) || info.spaceUsed < 0) continue;
+                spaceUsed += info.spaceUsed;
+                spaceTotal += info.spaceTotal;
+            } catch (error) {
+                logger.error(`Could not check MEGA storage usage for ${account.email}:`, error);
+            }
+        }
         if (!(spaceTotal > 0) || spaceUsed / spaceTotal < usageThreshold) return 0;
 
         logger.info(`MEGA storage is ${Math.round((spaceUsed / spaceTotal) * 100)}% full; archiving the oldest ${archiveWindowDays} days of events.`);
-        const events = await getOldestVideoEventsToArchive(archiveWindowDays, ringAccountId, credentials.email);
+        const events = await getOldestVideoEventsToArchive(archiveWindowDays, ringAccountId, accounts.map(account => account.email));
         const archivedIds = [];
         for (const event of events) {
             try {
+                const ownerKey = typeof event.megaAccountEmail === 'string'
+                    ? event.megaAccountEmail.trim().toLowerCase()
+                    : '';
+                const storage = ownerKey ? storages.get(ownerKey) : null;
+                if (!storage) throw new Error('The MEGA account used for this event is not configured.');
                 for (const link of [event.megaLink, event.thumbnailLink]) {
                     await findStorageNode(storage, link)?.delete(true);
                 }
@@ -45,7 +65,7 @@ export async function archiveOldEventsIfStorageFull(ownerEmail, ringAccountId, c
         logger.info(`Archived ${archivedIds.length} events and deleted their MEGA files.`);
         return archivedIds.length;
     } finally {
-        storage?.close();
+        for (const storage of storages.values()) storage?.close();
         cleanupInProgress.delete(ownerEmail);
     }
 }

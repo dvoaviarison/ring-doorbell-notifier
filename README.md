@@ -10,7 +10,7 @@ Simple, Gemini AI-powered ([Gemini](https://ai.google.dev/gemini-api/docs/models
 
 ## Database diagram
 
-The app stores data in MongoDB collections for account configuration, administrators, Ring ownership, video events, and browser push subscriptions. `pushCategories` and `megaSettings` are account-scoped records in the `configuration` collection, not separate collections. MEGA credentials are stored in the Ring owner's `megaSettings` record; each video event records the MEGA account email used for its files. `GoogleIdentity` is a logical account reference rather than a collection; ownership participants and push subscription data are stored within their respective documents.
+The app stores data in MongoDB collections for account configuration, administrators, Ring ownership, video events, and browser push subscriptions. `pushCategories` and `megaSettings` are account-scoped records in the `configuration` collection, not separate collections. Up to 20 MEGA accounts are stored in the Ring owner's `megaSettings` record; legacy single-account `email` and `password` fields are read for migration and removed on save. Each video event records the MEGA account email used for its files. `GoogleIdentity` is a logical account reference rather than a collection; ownership participants and push subscription data are stored within their respective documents.
 
 <!-- mermaid-checked: every attribute is `<type> <name> [<key>] ["<description>"]` with at most one of PK/FK/UK, no \n in descriptions, no {} in descriptions, every relationship label is double-quoted -->
 ```mermaid
@@ -31,8 +31,7 @@ erDiagram
         string botToken
         string channelId
         string signingSecret
-        string email "MEGA login email when type is megaSettings"
-        string password "MEGA password when type is megaSettings"
+        array accounts "MEGA accounts with email and password when type is megaSettings"
     }
     RingOwnership {
         string id PK
@@ -68,7 +67,7 @@ erDiagram
   - Callie's optional voice uses ElevenLabs. Set `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID`; `ELEVENLABS_MODEL_ID` defaults to `eleven_turbo_v2_5`. The API key remains server-side, and the chat UI provides a Listen/Stop control for assistant replies.
 - Run `npm install`, then `npm start`. The backend listens on `APP_SERVER_PORT` (default `3600`).
 - Docker Compose publishes the backend on host loopback only. Use a trusted HTTPS reverse proxy for access from other devices.
-- Sign in through A-Eye and configure MEGA under **Settings → Storage** before storing video uploads.
+- Sign in through A-Eye and configure one or more MEGA accounts under **Settings → Storage** before storing video uploads. Uploads use the configured account with the most free space, storage usage is reported as the combined total, and cleanup archives events across all configured accounts when their combined usage reaches 90%.
 - A-Eye administrators are separate from Google Cloud IAM. The bootstrap admin defaults to `daniel.voaviarison@gmail.com`; set `A_EYE_ADMIN_EMAILS` to a comma-separated list to override it. Admins can add verified Google account emails through the Admin tab; these grants persist in MongoDB's `administrators` collection. Added users see the tab after signing in or refreshing. Admins can view all Ring tenants and invitees and add other admins. The app's capture endpoint requires an admin Google session, except for valid account-bound Slack commands.
 - Each incoming request and its completion are logged with a request ID, method, route template, status, and duration. Failed responses and interrupted requests are logged as errors; query strings, bodies, and route parameter values are not logged.
 - Ring notifications are claimed by account and event ID in MongoDB before processing, so repeated deliveries and restarts do not trigger the same event again. A doorbell press is processed separately from motion even if Ring uses the same event ID, and its recording retains a doorbell-press flag alongside its AI category. A failure after a claim is logged but not automatically retried.
@@ -96,7 +95,7 @@ The MCP server exposes the signed-in account's REST capabilities as tools, plus 
 
 - **Events and video:** `list_events`, `search_event_history`, `event_thumbnail`, `event_video` (ranged reads of up to 1 MiB; continue with the next byte `offset`), and `delete_events`, all scoped to the account's own events; `chat_about_events`.
 
-`DELETE /events` and the destructive `delete_events` MCP tool accept `{ "ids": ["<event-id>"] }` with 1–100 unique IDs. They permanently delete matching events and their MEGA recordings and thumbnails. Results contain `deletedIds`, `failedIds`, and `notFoundIds`; failures return HTTP 500 and leave affected event records for retry. The configured MEGA account must match the account recorded on each event with files; restore those credentials before deleting files from an older account. Already-missing files are treated as deleted. Callie can propose event deletion, but it runs only after explicit confirmation.
+`DELETE /events` and the destructive `delete_events` MCP tool accept `{ "ids": ["<event-id>"] }` with 1–100 unique IDs. They permanently delete matching events and their MEGA recordings and thumbnails. Results contain `deletedIds`, `failedIds`, and `notFoundIds`; failures return HTTP 500 and leave affected event records for retry. The MEGA account recorded on each event with files must still be among the configured accounts; restore those credentials before deleting files from an older account. Already-missing files are treated as deleted. Callie can propose event deletion, but it runs only after explicit confirmation.
 - **Cameras:** `list_cameras`, `refresh_cameras`, `camera_snapshot`, `camera_battery`, `capture`, `ring_status`, and live control (`start_live_view`, `stop_live_view`, `activate_camera_speaker`).
 - **Ring access and administration:** `get_ring_access`, `invite_member`, `accept_invitation`, `remove_member`, `leave_ring_account`, `list_tenants`, `list_admins`, `add_admin`. Owner/admin-only tools still enforce those checks on the backend.
 - **Settings and secrets:** `get_slack_settings`, `set_slack_channel`, `update_slack_settings`, `get_storage_settings`, `get_storage_usage`, `update_storage_settings`, and the credential-revealing `get_slack_secrets` and `get_storage_secrets`.
