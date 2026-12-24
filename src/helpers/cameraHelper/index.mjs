@@ -7,7 +7,7 @@ async function getCameraNames(ringApi) {
   );
 }
 
-export function createCameraRouter({ getRingApi, refreshNotifications, logger }) {
+export function createCameraRouter({ getRingApi, refreshRingAccount, logger }) {
   const router = Router();
 
   router.get('/', async (req, res) => {
@@ -29,11 +29,14 @@ export function createCameraRouter({ getRingApi, refreshNotifications, logger })
     }
 
     try {
+      if (!getRingApi(req.ringOwner)) {
+        return res.status(503).json({ error: 'Ring is not authenticated. Sign in to Ring first.' });
+      }
+      await refreshRingAccount(req.ringOwner);
       const ringApi = getRingApi(req.ringOwner);
       if (!ringApi) {
         return res.status(503).json({ error: 'Ring is not authenticated. Sign in to Ring first.' });
       }
-      await refreshNotifications(req.ringOwner);
       return res.json(await getCameraNames(ringApi));
     } catch (error) {
       logger.error('Error refreshing Ring camera notifications:', error);

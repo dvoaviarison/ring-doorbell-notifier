@@ -1,4 +1,4 @@
-export function createAccountRingManager({ createApi, run, saveToken, logger, ownership }) {
+export function createAccountRingManager({ createApi, run, saveToken, loadToken, logger, ownership }) {
   const accounts = new Map();
   const groups = new Map();
   const activations = new Map();
@@ -158,29 +158,38 @@ export function createAccountRingManager({ createApi, run, saveToken, logger, ow
     }));
   }
 
-  async function refreshNotifications(email) {
-    return serialize(async () => {
-      const account = accounts.get(email);
-      const group = account && groups.get(account.ringAccountId);
-      if (!account || !group || group.listener.ownerEmail !== email) {
-        const error = new Error('Ring notifications are not active for this owner.');
-        error.status = 503;
-        throw error;
+  async function refresh(email) {
+    if (!accounts.get(email)) {
+      const error = new Error('Ring is not authenticated for this account.');
+      error.status = 503;
+      throw error;
+    }
+    try {
+      await tokenWrites.get(email);
+    } catch (error) {
+      logger.error('Could not persist the current Ring refresh token before refreshing:', error);
+    }
+    const account = accounts.get(email);
+    let refreshToken = account?.api.restClient?.refreshToken;
+    if (!refreshToken && loadToken) {
+      try {
+        refreshToken = await loadToken(email);
+      } catch (error) {
+        logger.error('Could not load the saved Ring refresh token:', error);
       }
-
-      const previous = group.listener;
-      const listener = await prepareListener(account.api, email, account.ringAccountId);
-      if (accounts.get(email) !== account || groups.get(account.ringAccountId)?.listener !== previous) {
-        listener.cleanup();
-        return;
-      }
-      groups.set(account.ringAccountId, { listener });
-      previous.cleanup();
-    });
+    }
+    if (!account || accounts.get(email) !== account || !refreshToken) {
+      const error = new Error('Ring is not authenticated for this account.');
+      error.status = 503;
+      throw error;
+    }
+    // RingApi caches locations and cameras, so reconnecting with the saved token is
+    // needed to discover cameras added to the Ring account without asking for credentials.
+    await activate(email, refreshToken, { restore: true });
   }
 
   return {
-    activate, restore, refreshNotifications,
+    activate, restore, refresh,
     deactivate: async email => {
       activations.set(email, (sequences.get(email) ?? 0) + 1);
       sequences.set(email, activations.get(email));

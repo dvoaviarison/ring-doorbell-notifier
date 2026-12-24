@@ -22,7 +22,7 @@ const serverDisposers = new WeakMap();
 const actions = [
   { name: 'ring_status', description: 'Check the connected Ring account.', method: 'GET', path: () => '/auth/ring/status', input: {} },
   { name: 'list_cameras', description: 'List cameras accessible to the signed-in account.', method: 'GET', path: () => '/cameras', input: {} },
-  { name: 'refresh_cameras', description: 'Refresh camera notifications. Requires Ring account ownership.', method: 'POST', path: () => '/cameras/refresh', input: {} },
+  { name: 'refresh_cameras', description: 'Reconnect the Ring account with the saved token to discover newly added cameras and refresh camera notifications. Requires Ring account ownership.', method: 'POST', path: () => '/cameras/refresh', input: {} },
   { name: 'capture', description: 'Start a camera recording. Requires administrator permission.', method: 'POST', path: () => '/capture', input: { cameraName }, body: a => a },
   { name: 'list_events', description: 'List events belonging to the signed-in account. Use day or both start and end for a local calendar day.', method: 'GET', path: () => '/events', input: { day: text.optional(), start: text.optional(), end: text.optional() }, query: a => a },
   { name: 'delete_events', description: 'Permanently delete up to 100 events and their MEGA recordings and thumbnails from the signed-in Ring account.', method: 'DELETE', path: () => '/events', input: { ids: z.array(eventId).min(1).max(100) }, body: a => a },

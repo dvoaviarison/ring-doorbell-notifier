@@ -87,43 +87,95 @@ test('owner listener resolves current membership and stops delivering on release
   expect(await recipients()).toEqual([]);
 });
 
-test('refreshNotifications replaces the existing listener for the Ring owner', async () => {
+test('refresh reconnects with the saved token and replaces the existing listener', async () => {
   const cleanups = [];
   const run = jest.fn(async () => {
     const cleanup = jest.fn();
     cleanups.push(cleanup);
     return cleanup;
   });
-  const api = { getProfile: async () => ({ profile: { id: 123 } }), disconnect: jest.fn() };
+  const apis = [];
+  const createApi = jest.fn(async token => {
+    const api = {
+      token,
+      restClient: { refreshToken: 'rotated' },
+      getProfile: async () => ({ profile: { id: 123 } }),
+      disconnect: jest.fn()
+    };
+    apis.push(api);
+    return api;
+  });
   const manager = createAccountRingManager({
-    createApi: async () => api, run, logger: { error: jest.fn() }
+    createApi, run, logger: { error: jest.fn() }
   });
 
   await manager.activate('owner@example.com', 'token');
   expect(run).toHaveBeenCalledTimes(1);
-  await manager.refreshNotifications('owner@example.com');
+  await manager.refresh('owner@example.com');
 
+  expect(createApi).toHaveBeenCalledTimes(2);
+  expect(createApi).toHaveBeenLastCalledWith('rotated');
   expect(run).toHaveBeenCalledTimes(2);
   expect(cleanups[0]).toHaveBeenCalledTimes(1);
   expect(cleanups[1]).not.toHaveBeenCalled();
-  expect(manager.get('owner@example.com')).toBe(api);
+  expect(manager.get('owner@example.com')).toBe(apis[1]);
+  expect(apis[0].disconnect).toHaveBeenCalledTimes(1);
+  expect(apis[1].disconnect).not.toHaveBeenCalled();
 });
 
-test('failed notification refresh leaves the existing listener active', async () => {
+test('failed refresh leaves the existing listener active', async () => {
   const cleanup = jest.fn();
   const run = jest.fn()
     .mockResolvedValueOnce(cleanup)
     .mockRejectedValueOnce(new Error('listener unavailable'));
-  const api = { getProfile: async () => ({ profile: { id: 123 } }), disconnect: jest.fn() };
+  const api = {
+    restClient: { refreshToken: 'token' },
+    getProfile: async () => ({ profile: { id: 123 } }),
+    disconnect: jest.fn()
+  };
+  const replacement = {
+    restClient: { refreshToken: 'token' },
+    getProfile: async () => ({ profile: { id: 123 } }),
+    disconnect: jest.fn()
+  };
+  let calls = 0;
   const manager = createAccountRingManager({
-    createApi: async () => api, run, logger: { error: jest.fn() }
+    createApi: async () => (++calls === 1 ? api : replacement), run, logger: { error: jest.fn() }
   });
 
   await manager.activate('owner@example.com', 'token');
-  await expect(manager.refreshNotifications('owner@example.com')).rejects.toThrow('listener unavailable');
+  await expect(manager.refresh('owner@example.com')).rejects.toThrow('listener unavailable');
 
   expect(cleanup).not.toHaveBeenCalled();
   expect(manager.get('owner@example.com')).toBe(api);
+  expect(api.disconnect).not.toHaveBeenCalled();
+  expect(replacement.disconnect).toHaveBeenCalledTimes(1);
+});
+
+test('refresh requires an active Ring connection', async () => {
+  const createApi = jest.fn();
+  const manager = createAccountRingManager({
+    createApi, run: jest.fn(), logger: { error: jest.fn() }
+  });
+
+  await expect(manager.refresh('owner@example.com')).rejects.toMatchObject({ status: 503 });
+  expect(createApi).not.toHaveBeenCalled();
+});
+
+test('refresh falls back to the saved token when the connection does not expose one', async () => {
+  const createApi = jest.fn(async () => ({
+    getProfile: async () => ({ profile: { id: 123 } }), disconnect: jest.fn()
+  }));
+  const loadToken = jest.fn(async () => 'saved-token');
+  const manager = createAccountRingManager({
+    createApi, run: async () => jest.fn(), loadToken, logger: { error: jest.fn() }
+  });
+
+  await manager.activate('owner@example.com', 'token');
+  await manager.refresh('owner@example.com');
+
+  expect(loadToken).toHaveBeenCalledWith('owner@example.com');
+  expect(createApi).toHaveBeenLastCalledWith('saved-token');
 });
 
 test('Ring connections are isolated and reconnect only replaces the matching account', async () => {

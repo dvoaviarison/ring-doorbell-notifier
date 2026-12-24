@@ -146,5 +146,6 @@ The A Eye webOS app can pair with a Google-authenticated phone using a short-liv
 ## Troubleshooting
 Sometimes the notifications do not work. Here are some suggestions
 - Reconnect the Ring account through A-Eye or the Ring authentication endpoints.
+- After adding or removing cameras in Ring, use **Settings → Ring account → Refresh devices** (owner only, `POST /cameras/refresh`). It reconnects the Ring account with its saved refresh token, re-discovers cameras, and replaces the event listener without asking for Ring credentials; a failure keeps the previous listener running.
 - If the notification from ring is working but not for this app, go to the ring app > Control Center and remove all trusted devices
 - If all notifications stopped even for the ring app, remove the doorbells from your account and add them back

@@ -32,6 +32,7 @@ import {
   updateMegaSettings,
   getSlackSigningCandidates,
   listRingAccounts,
+  getRefreshToken,
   storeRefreshToken,
   deleteAccountRefreshToken,
   getRingOwnershipCollection,
@@ -73,7 +74,7 @@ const admins = createAdminStore(await getAdminCollection(), env.A_EYE_ADMIN_EMAI
 await ownership.initialize();
 const ringAccounts = createAccountRingManager({
   createApi: getLoggedInRingApi, run, logger,
-  saveToken: storeRefreshToken, ownership
+  saveToken: storeRefreshToken, loadToken: getRefreshToken, ownership
 });
 
 async function capture(cameraName, ownerEmail, recipients, megaCredentials) {
@@ -176,7 +177,7 @@ app.post('/capture', async (req, res) => {
 
 app.use('/cameras', createCameraRouter({
   getRingApi: email => ringAccounts.get(email),
-  refreshNotifications: email => ringAccounts.refreshNotifications(email),
+  refreshRingAccount: email => ringAccounts.refresh(email),
   logger
 }));
 app.use('/cameras/live', createLiveViewRouter(req => ringAccounts.get(req.ringOwner), logger));

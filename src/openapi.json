@@ -358,8 +358,8 @@
     "/cameras/refresh": {
       "post": {
         "tags": ["Ring"],
-        "summary": "Refresh Ring camera event subscriptions",
-        "description": "Owner-only. Re-discovers Ring cameras and replaces the event listener. Use after adding a camera to the Ring account.",
+        "summary": "Refresh Ring cameras and event subscriptions",
+        "description": "Owner-only. Reconnects the Ring account with the saved refresh token, re-discovers Ring cameras including newly added ones, and replaces the event listener. Use after adding a camera to the Ring account; no Ring credentials are required.",
         "responses": {
           "200": {
             "description": "Updated camera names",
